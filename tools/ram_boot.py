@@ -157,7 +157,13 @@ class Bootrom:
 
     # --- send-and-jump (Fernly framing, echoed parameters) -----------------
     def send_da(self, addr, blob):
-        self.log("  send_da: addr=0x%08X size=%d" % (addr, len(blob)))
+        # The BootROM stores the LAST payload byte XORed with 0xFF (we send it
+        # that way because the BROM checksum is computed over what it receives
+        # and the protocol expects the XORed byte).  Without padding, a payload
+        # ending in 0xFF would have it turned into 0x00 in memory and corrupt
+        # its last literal/pool word.  Four zero pad bytes absorb the flip.
+        blob = bytes(blob) + b"\x00\x00\x00\x00"
+        self.log("  send_da: addr=0x%08X size=%d (+4 pad bytes)" % (addr, len(blob)))
         self.cmd(0xD7)
         self._echo(struct.pack(">II", addr, len(blob)))
         self._echo(struct.pack(">I", 2))        # "signature length" field
@@ -513,8 +519,9 @@ def selftest():
     br.jump(STUB_ADDR)
     ok, text = wait_banner(fake, b">", 2.0)
     assert ok and "Fernly stage 1" in text
-    assert fake.addr == STUB_ADDR and fake.size == len(stub) and fake.jumped
-    assert bytes(fake.sent[:-1]) == stub[:-1] and fake.sent[-1] == (stub[-1] ^ 0xFF)
+    wire = stub + b"\x00\x00\x00\x00"
+    assert fake.addr == STUB_ADDR and fake.size == len(wire) and fake.jumped
+    assert bytes(fake.sent[:-1]) == wire[:-1] and fake.sent[-1] == (wire[-1] ^ 0xFF)
     print("selftest OK: framing, checksum, jump, banner; stub size", len(stub))
     return 0
 
