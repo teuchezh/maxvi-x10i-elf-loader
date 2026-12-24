@@ -131,6 +131,26 @@ def build_usb_loader_stub(gcc):
     return 0
 
 
+def build_brom_hello_stub(gcc):
+    """Prints two short strings through the BootROM usb_uart_write/flush."""
+    gcc = shutil.which(gcc) or gcc
+    ld = tool(gcc, "arm-none-eabi-ld")
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    src = os.path.join(HERE, "stubs_src", "brom_hello.S")
+    obj = os.path.join(BUILD, "brom_hello.o")
+    elf = os.path.join(BUILD, "brom_hello.elf")
+    out = os.path.join(HERE, "stubs", "brom_hello.bin")
+    run([gcc, "-march=armv5te", "-marm", "-c", src, "-o", obj])
+    run([ld, "-Ttext=0x70009000", "--entry=_start", "-o", elf, obj])
+    run([objcopy, "-O", "binary", elf, out])
+    size = os.path.getsize(out)
+    print("built %s (%d bytes)" % (out, size))
+    if not (32 <= size <= 256):
+        raise SystemExit("unexpected brom_hello size: %d" % size)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
@@ -139,6 +159,7 @@ def main():
     build_reset_probe(a.gcc)
     build_bootrom_dump_stub(a.gcc)
     build_usb_loader_stub(a.gcc)
+    build_brom_hello_stub(a.gcc)
     return 0
 
 
