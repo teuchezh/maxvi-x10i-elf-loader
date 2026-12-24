@@ -22,8 +22,10 @@ _start:
     ldr     r3, =0xFFF01CB1         /* usb_uart_flush() */
     blx     r3
 
-    /* give the host a moment to drain the last packet, then soft reset */
-    ldr     r2, =0x00060000
+    /* give the host time to drain the last packet before resetting; this
+     * loop is ~2-3 s at 200-260 MHz (the first 0x60000 version was only a
+     * few milliseconds and the port vanished before the host read anything) */
+    ldr     r2, =0x10000000
 1:  subs    r2, r2, #1
     bne     1b
 
