@@ -319,7 +319,7 @@ def capture_output(ser, timeout, out_path, marker=b"# >"):
 
 def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
                  capture_path=None, capture_timeout=25.0,
-                 stage2_path=None, stage2_timeout=10.0):
+                 stage2_path=None, stage2_timeout=10.0, elf_path=None):
     import serial  # pyserial
 
     try:
@@ -423,6 +423,33 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
             ser.write(payload)
             ser.flush()
             print("Sent stage 2: %s (%d bytes + 4 pad) -> 0x70006000." % (stage2_path, len(payload) - 4))
+            if elf_path:
+                print("Waiting for the stage2 READY prompt (up to 12 s)...")
+                sys.stdout.flush()
+                ok_ready, _ = wait_banner(ser, b"READY", 12.0, live=True)
+                print()
+                sys.stdout.flush()
+                if not ok_ready:
+                    print("FAILED: stage2 did not print READY.")
+                    return 3
+                elf = open(elf_path, "rb").read()
+                print("Sending ELF: %s (%d bytes) -> PSRAM 0x00010000" % (elf_path, len(elf)))
+                sys.stdout.flush()
+                ser.write(struct.pack("<I", len(elf)))
+                ser.write(elf)
+                ser.flush()
+                print("Reading stage-2 output (up to %.0f s)..." % stage2_timeout)
+                print("---- stage 2 output ----")
+                sys.stdout.flush()
+                text2, err2 = collect_output(ser, stage2_timeout, live=True)
+                print("\n------------------------")
+                if err2:
+                    print("(port closed while reading: %s - normal if stage 2 reset the phone)" % err2)
+                if len(text2.strip()) == 0:
+                    print("FAILED: no output after sending the ELF.")
+                    return 3
+                print("STAGE2 DONE: %d bytes of output received." % len(text2))
+                return 0
             print("Reading stage-2 output (up to %.0f s)..." % stage2_timeout)
             print("---- stage 2 output ----")
             sys.stdout.flush()
@@ -597,6 +624,8 @@ def main():
     ap.add_argument("--stage2", metavar="FILE",
                     help="after the banner, send 4-byte size + FILE as stage 2 (loaded at 0x70006000)")
     ap.add_argument("--stage2-timeout", type=float, default=10.0)
+    ap.add_argument("--elf", metavar="FILE",
+                    help="with a loader-shell stage2: after its READY prompt send 4-byte size + ELF file")
     ap.add_argument("--selftest", action="store_true", help="run host-side protocol self-test, no hardware")
     a = ap.parse_args()
     if a.selftest:
@@ -609,7 +638,8 @@ def main():
         a.stub = os.path.join(HERE, "stubs", "dump_bootrom_stub.bin")
     return run_hardware(a.port, a.stub, a.banner_timeout, a.baud, reset_probe=a.reset_probe,
                         capture_path=a.capture, capture_timeout=a.capture_timeout,
-                        stage2_path=a.stage2, stage2_timeout=a.stage2_timeout)
+                        stage2_path=a.stage2, stage2_timeout=a.stage2_timeout,
+                        elf_path=a.elf)
 
 
 if __name__ == "__main__":

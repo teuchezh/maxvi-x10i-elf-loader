@@ -195,6 +195,67 @@ def main():
     short = STAGE2_LIMIT - max(STAGE2_BASE + size, bss_end)
     print("free before the stage2 stack area: %d bytes" % short)
     print("OK: build/phone/stage2_app.bin ready")
+
+    # ------------------------------------------------------------------
+    # 4. loader shell (PSRAM + ELF over USB) and a standalone app ELF
+    # ------------------------------------------------------------------
+    shell_elf = os.path.join(OUT, "loader_shell.elf")
+    shell_bin = os.path.join(OUT, "loader_shell.bin")
+    shell_srcs = [
+        os.path.join(ROOT, "tools", "stage2", "crt0_stage2.S"),
+        os.path.join(ROOT, "tools", "stage2", "loader_shell.c"),
+        os.path.join(LOADER, "src", "mv_elf.c"),
+        os.path.join(LOADER, "src", "mv_loader.c"),
+        os.path.join(LOADER, "src", "mv_heap.c"),
+        os.path.join(LOADER, "src", "mv_string.c"),
+        os.path.join(LOADER, "src", "mv_font8x8.c"),
+        os.path.join(LOADER, "src", "abi_check.c"),
+        os.path.join(LOADER, "src", "mv_arch_arm.S"),
+    ]
+    run([gcc] + CFLAGS + ["-marm", "-I" + os.path.join(LOADER, "include"),
+                          "-I" + os.path.join(LOADER, "src"),
+                          "-T", os.path.join(ROOT, "tools", "stage2", "stage2.ld"),
+                          "-nostdlib", "-nostartfiles", "-Wl,--build-id=none",
+                          "-Wl,-Map=" + os.path.join(OUT, "loader_shell.map")]
+        + shell_srcs + ["-lgcc", "-o", shell_elf])
+    run([objcopy, "-O", "binary", shell_elf, shell_bin])
+    sh_syms = symbols(gcc, shell_elf)
+    sh_size = os.path.getsize(shell_bin)
+    sh_bss = sh_syms.get("_ebss", 0)
+    print("loader_shell.bin: %d bytes (0x%X) at 0x%08X, _ebss=0x%08X" % (sh_size, sh_size, STAGE2_BASE, sh_bss))
+    if STAGE2_BASE + sh_size > STAGE2_LIMIT or sh_bss > STAGE2_LIMIT:
+        raise SystemExit("loader_shell does not fit 0x%08X..0x%08X" % (STAGE2_BASE, STAGE2_LIMIT))
+
+    app_base = 0x00200000
+    app_full2 = os.path.join(OUT, "hello_app_full.elf")
+    app2 = os.path.join(OUT, "hello_app.elf")
+    run([gcc] + CFLAGS + ["-marm", "-I" + os.path.join(LOADER, "include"),
+                          "-T", os.path.join(SDK, "ld", "app_compact.ld"),
+                          "-nostdlib", "-nostartfiles", "-Wl,--build-id=none",
+                          "-Wl,-e,_start", "-Wl,--defsym=IMAGE_BASE=0x%08X" % app_base,
+                          "-Wl,-n", "-DAPP_RETURN_CODE=42",
+                          os.path.join(SDK, "crt0", "crt0.S"),
+                          os.path.join(SDK, "examples", "hello.c"),
+                          "-lgcc", "-o", app_full2])
+    for s in load_segments(gcc, app_full2):
+        end = s["vaddr"] + s["memsz"]
+        print("hello_app LOAD vaddr=0x%08X..0x%08X filesz=0x%X memsz=0x%X flags=%s offset=0x%X align=0x%X"
+              % (s["vaddr"], end, s["filesz"], s["memsz"], s["flags"], s["off"], s["align"]))
+        if s["vaddr"] < app_base or end > app_base + 0x00100000:
+            raise SystemExit("hello_app segment outside the 0x00200000 window")
+    run([objcopy, "--strip-all", app_full2, app2])
+    blob2 = open(app2, "rb").read()
+    raw = bytearray(blob2)
+    phoff = struct.unpack_from("<I", raw, 28)[0]
+    phentsize, phnum = struct.unpack_from("<HH", raw, 42)
+    for i in range(phnum):
+        o = phoff + i * phentsize
+        p_type, p_offset, p_vaddr, _p, p_filesz, _m, _f, p_align = struct.unpack_from("<IIIIIIII", raw, o)
+        if p_type == 1 and p_filesz == 0:
+            struct.pack_into("<I", raw, o + 4, (p_vaddr & (p_align - 1)) if p_align > 1 else 0)
+    open(app2, "wb").write(bytes(raw))
+    print("hello_app.elf: %d bytes, linked at 0x%08X" % (len(raw), app_base))
+    print("OK: build/phone/loader_shell.bin and build/phone/hello_app.elf ready")
     return 0
 
 
