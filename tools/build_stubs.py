@@ -113,6 +113,24 @@ def build_bootrom_dump_stub(gcc):
     return 0
 
 
+def build_usb_loader_stub(gcc):
+    """Fernly usb-loader.S: prints a banner through the BootROM's own USB
+    functions, reads 4-byte size + program to 0x70006000 and jumps there."""
+    gcc = shutil.which(gcc) or gcc
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    src = os.path.join(SRC, "usb-loader.S")
+    obj = os.path.join(BUILD, "usb-loader.o")
+    out = os.path.join(HERE, "stubs", "usb_loader_fernly.bin")
+    run([gcc, "-march=armv5te", "-marm", "-c", src, "-o", obj])
+    run([objcopy, "-O", "binary", obj, out])
+    size = os.path.getsize(out)
+    print("built %s (%d bytes)" % (out, size))
+    if not (64 <= size <= 1024):
+        raise SystemExit("unexpected usb-loader stub size: %d" % size)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
@@ -120,6 +138,7 @@ def main():
     build_stage1(a.gcc)
     build_reset_probe(a.gcc)
     build_bootrom_dump_stub(a.gcc)
+    build_usb_loader_stub(a.gcc)
     return 0
 
 
