@@ -249,7 +249,45 @@ def wait_for_reboot(timeout=25.0):
     return 3
 
 
-def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False):
+def capture_output(ser, timeout, out_path, marker=b"# >"):
+    """Read raw bytes coming from the stub for `timeout` seconds (or until the
+    fake banner appears), save them to out_path and print a short summary."""
+    end = time.time() + timeout
+    data = b""
+    ok = False
+    ser.timeout = 0.3
+    last = time.time()
+    while time.time() < end:
+        try:
+            chunk = ser.read(4096)
+        except Exception as e:
+            print("\n[read error: %r]" % (e,))
+            break
+        if chunk:
+            data += chunk
+            if marker in data:
+                ok = True
+                break
+        elif time.time() - last >= 1.0:
+            sys.stdout.write("." if data else "_")   # . = data flowing, _ = silence
+            sys.stdout.flush()
+            last = time.time()
+    print()
+    with open(out_path, "wb") as f:
+        f.write(data)
+    head = data[:160].decode("latin1", errors="replace").replace("\r", "")
+    print("Captured %d bytes -> %s" % (len(data), out_path))
+    print("First bytes: %r" % (head,))
+    if ok:
+        print("SUCCESS: fake banner '# >' seen: the stub ran and used the BootROM's own USB output.")
+        return 0
+    print("INCOMPLETE: no '# >' banner (stub may have crashed or BootROM function addresses differ).")
+    print("Power-cycle the phone (pull the battery) to leave BootROM mode.")
+    return 3
+
+
+def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
+                 capture_path=None, capture_timeout=25.0):
     import serial  # pyserial
 
     try:
@@ -314,6 +352,10 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False):
         br.send_da(STUB_ADDR, blob)
         ser.reset_input_buffer()
         br.jump(STUB_ADDR)
+        if capture_path:
+            print("Stub started; capturing its output (up to %.0f s)..." % capture_timeout)
+            sys.stdout.flush()
+            return capture_output(ser, capture_timeout, capture_path)
         if reset_probe:
             print("Reset probe started; releasing the port and watching USB for a reboot...")
             sys.stdout.flush()
@@ -490,6 +532,8 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--reset-probe", action="store_true",
                     help="stub resets the phone instead of printing a banner; watch USB for the reboot")
+    ap.add_argument("--capture", metavar="FILE", help="capture raw stub output into FILE (BootROM dump)")
+    ap.add_argument("--capture-timeout", type=float, default=25.0)
     ap.add_argument("--selftest", action="store_true", help="run host-side protocol self-test, no hardware")
     a = ap.parse_args()
     if a.selftest:
@@ -498,9 +542,10 @@ def main():
         ap.error("port is required (or use --selftest)")
     if a.reset_probe and a.stub == DEFAULT_STUB:
         a.stub = os.path.join(HERE, "stubs", "reset_probe.bin")
-    if a.reset_probe and a.banner_timeout == 15.0:
-        pass
-    return run_hardware(a.port, a.stub, a.banner_timeout, a.baud, reset_probe=a.reset_probe)
+    if a.capture and a.stub == DEFAULT_STUB:
+        a.stub = os.path.join(HERE, "stubs", "dump_bootrom_stub.bin")
+    return run_hardware(a.port, a.stub, a.banner_timeout, a.baud, reset_probe=a.reset_probe,
+                        capture_path=a.capture, capture_timeout=a.capture_timeout)
 
 
 if __name__ == "__main__":

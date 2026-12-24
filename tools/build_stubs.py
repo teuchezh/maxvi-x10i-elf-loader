@@ -92,12 +92,34 @@ def build_reset_probe(gcc):
     return 0
 
 
+def build_bootrom_dump_stub(gcc):
+    """Fernly's dump-rom-usb.S: prints 0xFFF00000..0xFFF08800 as hex lines
+    through the BootROM's own USB output functions and reboots."""
+    gcc = shutil.which(gcc) or gcc
+    ld = tool(gcc, "arm-none-eabi-ld")
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    src = os.path.join(SRC, "dump-rom-usb.S")
+    obj = os.path.join(BUILD, "dump-rom-usb.o")
+    elf = os.path.join(BUILD, "dump-rom-usb.elf")
+    out = os.path.join(HERE, "stubs", "dump_bootrom_stub.bin")
+    run([gcc, "-march=armv5te", "-marm", "-c", src, "-o", obj])
+    run([ld, "-Ttext=0x70009000", "--entry=_start", "-o", elf, obj])
+    run([objcopy, "-O", "binary", elf, out])
+    size = os.path.getsize(out)
+    print("built %s (%d bytes)" % (out, size))
+    if size != 240:
+        raise SystemExit("unexpected dump-rom stub size: %d (expected 240)" % size)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
     a = ap.parse_args()
     build_stage1(a.gcc)
     build_reset_probe(a.gcc)
+    build_bootrom_dump_stub(a.gcc)
     return 0
 
 
