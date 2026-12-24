@@ -226,6 +226,31 @@ def wait_banner(ser, marker=b">", timeout=15.0, live=False):
     return (marker in buf), text
 
 
+def collect_output(ser, timeout, live=True):
+    """Read everything the phone sends for `timeout` seconds (or until the
+    port disappears, e.g. when the stage-2 stub resets the phone)."""
+    end = time.time() + timeout
+    buf = b""
+    err = None
+    next_tick = time.time() + 1.0
+    while time.time() < end:
+        try:
+            chunk = ser.read(256)
+        except Exception as e:
+            err = repr(e)
+            break
+        if chunk:
+            buf += chunk
+            if live:
+                sys.stdout.write(chunk.decode("utf-8", errors="replace"))
+                sys.stdout.flush()
+        elif live and time.time() >= next_tick:
+            sys.stdout.write(".")
+            sys.stdout.flush()
+            next_tick = time.time() + 1.0
+    return buf.decode("utf-8", errors="replace"), err
+
+
 def wait_for_reboot(timeout=25.0):
     """After the reset probe is started: watch USB until the phone is back in
     its normal firmware (MediaTek PID_0002 USB Mass Storage appears)."""
@@ -293,7 +318,8 @@ def capture_output(ser, timeout, out_path, marker=b"# >"):
 
 
 def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
-                 capture_path=None, capture_timeout=25.0):
+                 capture_path=None, capture_timeout=25.0,
+                 stage2_path=None, stage2_timeout=10.0):
     import serial  # pyserial
 
     try:
@@ -379,8 +405,30 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
         print("\n---------------------------")
         if ok:
             print("SUCCESS: stub is running on the phone and printed the '>' prompt.")
-            print("The phone now waits in RAM for a stage-2 image; nothing was written to flash.")
-            print("To go back: unplug the cable and pull the battery for a few seconds.")
+            if not stage2_path:
+                print("The phone now waits in RAM for a stage-2 image; nothing was written to flash.")
+                print("To go back: unplug the cable and pull the battery for a few seconds.")
+                return 0
+            payload = open(stage2_path, "rb").read()
+            if not (1 <= len(payload) <= 0x3000):
+                print("stage2 size %d does not fit the 0x70006000..0x70009000 window" % len(payload))
+                return 4
+            ser.reset_input_buffer()
+            ser.write(struct.pack("<I", len(payload)))   # 4-byte little-endian size
+            ser.write(payload)
+            ser.flush()
+            print("Sent stage 2: %s (%d bytes) -> 0x70006000." % (stage2_path, len(payload)))
+            print("Reading stage-2 output (up to %.0f s)..." % stage2_timeout)
+            print("---- stage 2 output ----")
+            sys.stdout.flush()
+            text2, err2 = collect_output(ser, stage2_timeout, live=True)
+            print("\n------------------------")
+            if err2:
+                print("(port closed while reading: %s - normal if stage 2 reset the phone)" % err2)
+            if len(text2.strip()) == 0:
+                print("FAILED: stage 2 produced no output.")
+                return 3
+            print("STAGE2 DONE: %d bytes of output received from stage 2." % len(text2))
             return 0
         print("FAILED: no '>' banner within %.0f s. No flash was touched; power-cycle the phone." % banner_timeout)
         return 3
@@ -541,6 +589,9 @@ def main():
                     help="stub resets the phone instead of printing a banner; watch USB for the reboot")
     ap.add_argument("--capture", metavar="FILE", help="capture raw stub output into FILE (BootROM dump)")
     ap.add_argument("--capture-timeout", type=float, default=25.0)
+    ap.add_argument("--stage2", metavar="FILE",
+                    help="after the banner, send 4-byte size + FILE as stage 2 (loaded at 0x70006000)")
+    ap.add_argument("--stage2-timeout", type=float, default=10.0)
     ap.add_argument("--selftest", action="store_true", help="run host-side protocol self-test, no hardware")
     a = ap.parse_args()
     if a.selftest:
@@ -552,7 +603,8 @@ def main():
     if a.capture and a.stub == DEFAULT_STUB:
         a.stub = os.path.join(HERE, "stubs", "dump_bootrom_stub.bin")
     return run_hardware(a.port, a.stub, a.banner_timeout, a.baud, reset_probe=a.reset_probe,
-                        capture_path=a.capture, capture_timeout=a.capture_timeout)
+                        capture_path=a.capture, capture_timeout=a.capture_timeout,
+                        stage2_path=a.stage2, stage2_timeout=a.stage2_timeout)
 
 
 if __name__ == "__main__":
