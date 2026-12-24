@@ -375,18 +375,14 @@ void stage2_main(void)
     uint8_t sizebuf[4];
     uint32_t size, i;
     int32_t rc;
+    volatile uint8_t *tmp = (volatile uint8_t *)0x7000A000u;
 
     out_str("\r\n[stage2] MAXVI X10i ELF loader shell\r\n");
-    out_str("[stage2] set_plls + enable_psram ...\r\n");
-    set_plls();
-    enable_psram();
-    out_str("[stage2] PSRAM ready, remap=");
-    out_hex(r32(EMI_CTRL_REMAP));
-    out_str(" flash@0x10000000=");
-    out_hex(r32(0x10000000u));
-    out_str("\r\n");
+    out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF (max 3840 bytes)\r\n");
 
-    out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF\r\n");
+    /* Receive BEFORE PSRAM init: BootROM usb_uart_read stops receiving after
+     * set_plls()/enable_psram() (RX breaks, TX keeps working).  The SRAM
+     * buffer at 0x7000A000 holds up to 0xF00 bytes. */
     ((brom_read_t)BROM_USB_READ)(sizebuf, 4, -1);
     size = (uint32_t)sizebuf[0] | ((uint32_t)sizebuf[1] << 8) |
            ((uint32_t)sizebuf[2] << 16) | ((uint32_t)sizebuf[3] << 24);
@@ -394,14 +390,27 @@ void stage2_main(void)
     out_dec(size);
     out_str("\r\n");
 
-    if (size == 0u || size > ELF_BUF_MAX) {
-        out_str("[stage2] bad ELF size, aborting\r\n");
+    if (size == 0u || size > 0xF00u) {
+        out_str("[stage2] bad ELF size (the pre-init SRAM buffer holds up to 3840 bytes), aborting\r\n");
     } else {
-        out_str("[stage2] receiving ELF into PSRAM @");
+        out_str("[stage2] receiving ELF into SRAM @0x7000a000 ...\r\n");
+        ((brom_read_t)BROM_USB_READ)((void *)0x7000A000u, (int)size, -1);
+        out_str("[stage2] ELF received; set_plls + enable_psram ...\r\n");
+        set_plls();
+        enable_psram();
+        out_str("[stage2] PSRAM ready, remap=");
+        out_hex(r32(EMI_CTRL_REMAP));
+        out_str(" flash@0x10000000=");
+        out_hex(r32(0x10000000u));
+        out_str("\r\n");
+
+        out_str("[stage2] copying ELF to PSRAM @");
         out_hex(ELF_BUF);
         out_str(" ...\r\n");
-        ((brom_read_t)BROM_USB_READ)((void *)ELF_BUF, (int)size, -1);
-        out_str("[stage2] ELF received, running mv_loader_exec ...\r\n");
+        for (i = 0; i < size; i++) {
+            ((volatile uint8_t *)ELF_BUF)[i] = tmp[i];
+        }
+        out_str("[stage2] running mv_loader_exec ...\r\n");
 
         cfg.load_base = APP_LOAD_BASE;
         cfg.load_size = APP_LOAD_SIZE;
@@ -429,7 +438,6 @@ void stage2_main(void)
         out_str(" pixels=");
         out_dec(g_pixels);
         out_str("\r\n");
-        (void)i;
     }
 
     out_str("[stage2] done, resetting in ~2 s...\r\n");

@@ -433,7 +433,7 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
                     print("FAILED: stage2 did not print READY.")
                     return 3
                 elf = open(elf_path, "rb").read()
-                print("Sending ELF: %s (%d bytes) -> PSRAM 0x00010000" % (elf_path, len(elf)))
+                print("Sending ELF: %s (%d bytes): 4-byte size + data" % (elf_path, len(elf)))
                 sys.stdout.flush()
                 ser.write(struct.pack("<I", len(elf)))
                 ser.write(elf)
