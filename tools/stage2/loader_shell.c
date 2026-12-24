@@ -13,7 +13,7 @@
  *
  * PSRAM layout:
  *   0x00000000..0x0000FFFF  scratch (PSRAM powers up with random data)
- *   0x00010000..0x0010FFFF  ELF file image buffer (1 MiB)
+ *   0x00010000..0x001FFFFF  ELF file image buffer (up to 1984 KiB)
  *   0x00200000..0x002FFFFF  application PT_LOAD window (1 MiB)
  *   0x00300000..0x0037FFFF  application heap (512 KiB)
  *   0x00380000..0x003BFFFF  application stack (256 KiB, top 0x003C0000)
@@ -32,7 +32,7 @@
 #define BROM_USB_FLUSH  0xFFF01CB1u
 
 #define ELF_BUF         0x00010000u
-#define ELF_BUF_MAX     0x00100000u
+#define ELF_BUF_MAX     0x001F0000u
 #define APP_LOAD_BASE   0x00200000u
 #define APP_LOAD_SIZE   0x00100000u
 #define APP_HEAP_BASE   0x00300000u
@@ -373,16 +373,26 @@ void stage2_main(void)
     mv_exec_config_t cfg;
     mv_load_report_t rep;
     uint8_t sizebuf[4];
-    uint32_t size, i;
+    uint32_t size;
     int32_t rc;
-    volatile uint8_t *tmp = (volatile uint8_t *)0x7000A000u;
 
     out_str("\r\n[stage2] MAXVI X10i ELF loader shell\r\n");
-    out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF (max 3840 bytes)\r\n");
+    out_str("[stage2] set_plls + enable_psram ...\r\n");
+    set_plls();
+    enable_psram();
+    out_str("[stage2] PSRAM ready, remap=");
+    out_hex(r32(EMI_CTRL_REMAP));
+    out_str(" flash@0x10000000=");
+    out_hex(r32(0x10000000u));
+    out_str("\r\n");
 
-    /* Receive BEFORE PSRAM init: BootROM usb_uart_read stops receiving after
-     * set_plls()/enable_psram() (RX breaks, TX keeps working).  The SRAM
-     * buffer at 0x7000A000 holds up to 0xF00 bytes. */
+    out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF (max ");
+    out_dec(ELF_BUF_MAX);
+    out_str(" bytes)\r\n");
+
+    /* The ELF is received straight into PSRAM now (no more 3840-byte SRAM
+     * buffer): BootROM usb_uart_read still works after the PLL/PSRAM init as
+     * long as the host drains our output (see ram_boot.py --elf). */
     ((brom_read_t)BROM_USB_READ)(sizebuf, 4, -1);
     size = (uint32_t)sizebuf[0] | ((uint32_t)sizebuf[1] << 8) |
            ((uint32_t)sizebuf[2] << 16) | ((uint32_t)sizebuf[3] << 24);
@@ -390,27 +400,14 @@ void stage2_main(void)
     out_dec(size);
     out_str("\r\n");
 
-    if (size == 0u || size > 0xF00u) {
-        out_str("[stage2] bad ELF size (the pre-init SRAM buffer holds up to 3840 bytes), aborting\r\n");
+    if (size == 0u || size > ELF_BUF_MAX) {
+        out_str("[stage2] bad ELF size, aborting\r\n");
     } else {
-        out_str("[stage2] receiving ELF into SRAM @0x7000a000 ...\r\n");
-        ((brom_read_t)BROM_USB_READ)((void *)0x7000A000u, (int)size, -1);
-        out_str("[stage2] ELF received; set_plls + enable_psram ...\r\n");
-        set_plls();
-        enable_psram();
-        out_str("[stage2] PSRAM ready, remap=");
-        out_hex(r32(EMI_CTRL_REMAP));
-        out_str(" flash@0x10000000=");
-        out_hex(r32(0x10000000u));
-        out_str("\r\n");
-
-        out_str("[stage2] copying ELF to PSRAM @");
+        out_str("[stage2] receiving ELF into PSRAM @");
         out_hex(ELF_BUF);
         out_str(" ...\r\n");
-        for (i = 0; i < size; i++) {
-            ((volatile uint8_t *)ELF_BUF)[i] = tmp[i];
-        }
-        out_str("[stage2] running mv_loader_exec ...\r\n");
+        ((brom_read_t)BROM_USB_READ)((void *)ELF_BUF, (int)size, -1);
+        out_str("[stage2] ELF received, running mv_loader_exec ...\r\n");
 
         cfg.load_base = APP_LOAD_BASE;
         cfg.load_size = APP_LOAD_SIZE;
