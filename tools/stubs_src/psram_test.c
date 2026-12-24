@@ -87,18 +87,22 @@ static void out_str(const char *s)
 
 static void out_hex(uint32_t v)
 {
-    static const char digits[] = "0123456789abcdef";   /* lowercase, like the BootROM dump */
     char buf[11];
     int i;
 
     buf[0] = '0';
     buf[1] = 'x';
+    /* digits are computed arithmetically: no lookup table in memory */
     for (i = 0; i < 8; i++) {
-        buf[2 + i] = digits[(v >> (28 - 4 * i)) & 0xFu];
+        uint32_t nib = (v >> (28 - 4 * i)) & 0xFu;
+        buf[2 + i] = (char)((nib < 10u) ? ('0' + nib) : ('a' + (nib - 10u)));
     }
     buf[10] = '\0';
     out_str(buf);
 }
+
+/* diagnostics: a second copy of the alphabet, printed as decimal byte values */
+static const char dbg_digits[] = "0123456789abcdef";
 
 static void out_dec(uint32_t v)
 {
@@ -274,6 +278,16 @@ void stage2_main(void)
     uint32_t f0, f1, f2, f3;
 
     out_str("\r\n[psram] MT6261 PSRAM bring-up test\r\n");
+    {
+        int di;
+        out_str("[psram] alphabet literal: 0123456789abcdef\r\n");
+        out_str("[psram] dbg_digits bytes (dec):");
+        for (di = 0; di < 17; di++) {
+            out_str(" ");
+            out_dec((uint32_t)(uint8_t)dbg_digits[di]);
+        }
+        out_str("\r\n");
+    }
     out_str("[psram] remap before = ");
     out_hex(r32(EMI_CTRL_REMAP));
     out_str("\r\n");
