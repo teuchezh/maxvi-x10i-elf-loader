@@ -120,24 +120,30 @@ class Bootrom:
         return bytes(out)
 
     def write16_new(self, addr, value):
-        """Command 0xD2: responses are fixed status 0x0001 (as in mtreader)."""
+        """Command 0xD2: parameters are echoed, then status, then value echo, status."""
         self.cmd(0xD2)
         self._echo(struct.pack(">II", addr, 1))
         st1 = self.l.read(2)
-        self.l.write(struct.pack(">H", value & 0xFFFF))
+        val = struct.pack(">H", value & 0xFFFF)
+        self.l.write(val)
+        echo = self.l.read(2)
         st2 = self.l.read(2)
-        if st1 != b"\x00\x01" or st2 != b"\x00\x01":
-            raise ProtoError("write16(0x%08X, 0x%04X) status %s %s" % (addr, value, st1.hex(), st2.hex()))
+        if st1 != b"\x00\x01" or echo != val or st2 != b"\x00\x01":
+            raise ProtoError("write16(0x%08X, 0x%04X): status %s, echo %s, status %s"
+                             % (addr, value, st1.hex(), echo.hex(), st2.hex()))
 
     def write32_new(self, addr, value):
-        """Command 0xD4: responses are fixed status 0x0001 (as in mtreader)."""
+        """Command 0xD4: parameters are echoed, then status, then value echo, status."""
         self.cmd(0xD4)
         self._echo(struct.pack(">II", addr, 1))
         st1 = self.l.read(2)
-        self.l.write(struct.pack(">I", value & 0xFFFFFFFF))
+        val = struct.pack(">I", value & 0xFFFFFFFF)
+        self.l.write(val)
+        echo = self.l.read(4)
         st2 = self.l.read(2)
-        if st1 != b"\x00\x01" or st2 != b"\x00\x01":
-            raise ProtoError("write32(0x%08X, 0x%08X) status %s %s" % (addr, value, st1.hex(), st2.hex()))
+        if st1 != b"\x00\x01" or echo != val or st2 != b"\x00\x01":
+            raise ProtoError("write32(0x%08X, 0x%08X): status %s, echo %s, status %s"
+                             % (addr, value, st1.hex(), echo.hex(), st2.hex()))
 
     # --- send-and-jump (Fernly framing, echoed parameters) -----------------
     def send_da(self, addr, blob):
@@ -371,7 +377,8 @@ class FakeBootromSerial:
         if m in ("w16d", "w32d"):
             self.buf.append(b)
             if len(self.buf) == (2 if m == "w16d" else 4):
-                self._reply(b"\x00\x01")
+                self._reply(bytes(self.buf))   # value echo
+                self._reply(b"\x00\x01")       # status
                 self.mode = "idle"
             return
         if m == "dad":
