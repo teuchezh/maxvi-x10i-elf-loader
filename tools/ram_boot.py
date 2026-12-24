@@ -433,15 +433,47 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
                     print("FAILED: stage2 did not print READY.")
                     return 3
                 elf = open(elf_path, "rb").read()
-                print("Sending ELF: %s (%d bytes): 4-byte size + data" % (elf_path, len(elf)))
+                print("Sending ELF: %s (%d bytes): 4-byte size first, then data" % (elf_path, len(elf)))
                 sys.stdout.flush()
-                ser.write(struct.pack("<I", len(elf)))
-                ser.write(elf)
-                ser.flush()
-                print("Reading stage-2 output (up to %.0f s)..." % stage2_timeout)
                 print("---- stage 2 output ----")
                 sys.stdout.flush()
-                text2, err2 = collect_output(ser, stage2_timeout, live=True)
+                text2 = ""
+                try:
+                    ser.write(struct.pack("<I", len(elf)))
+                except Exception as e:
+                    print("write(size) failed: %r" % (e,))
+                    return 3
+                # The stub prints "[stage2] ELF size: ..." and "receiving ..."
+                # between reading the size and reading the ELF.  BootROM
+                # usb_uart_write/flush needs the host to drain those bytes;
+                # if we just block in write(elf) the stub never reaches its
+                # usb_uart_read and the write times out.  Drain until
+                # "receiving" shows up (or 2 s pass), then send the ELF.
+                deadline = time.time() + 2.0
+                while time.time() < deadline:
+                    try:
+                        chunk = ser.read(256)
+                    except Exception as e:
+                        print("\n[read error: %r]" % (e,))
+                        break
+                    if chunk:
+                        s = chunk.decode("utf-8", errors="replace")
+                        text2 += s
+                        sys.stdout.write(s)
+                        sys.stdout.flush()
+                        if "receiving" in text2:
+                            break
+                try:
+                    ser.write(elf)
+                    ser.flush()
+                except Exception as e:
+                    print("\nwrite(ELF) failed: %r" % (e,))
+                    print("(no flash was touched; power-cycle the phone)")
+                    return 3
+                print("\n[host] sent %d ELF bytes, reading output (up to %.0f s)..." % (len(elf), stage2_timeout))
+                sys.stdout.flush()
+                text3, err2 = collect_output(ser, stage2_timeout, live=True)
+                text2 += text3
                 print("\n------------------------")
                 if err2:
                     print("(port closed while reading: %s - normal if stage 2 reset the phone)" % err2)
