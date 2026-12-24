@@ -45,6 +45,16 @@ class ProtoError(RuntimeError):
     pass
 
 
+def payload_checksum(tx):
+    """XOR of 16-bit little-endian words; for odd length the last byte is the
+    low byte of a final word with a zero high byte.  This matches the BootROM:
+    stub 4193 bytes with last byte ^= 0xFF -> device 0x7A1C."""
+    v = 0
+    for i in range(0, len(tx), 2):
+        v ^= tx[i] | ((tx[i + 1] << 8) if i + 1 < len(tx) else 0)
+    return v & 0xFFFF
+
+
 class Link:
     """Byte link to the BootROM (wrap pyserial.Serial or an in-memory fake)."""
 
@@ -159,10 +169,7 @@ class Bootrom:
         tx[-1] ^= 0xFF
         self.l.write(bytes(tx))
         csum = self.get_i16()
-        # fernly computes XOR of host-endian 16-bit words of the transmitted data
-        calc = 0
-        for i in range(0, len(tx) - 1, 2):
-            calc ^= tx[i] | (tx[i + 1] << 8)
+        calc = payload_checksum(tx)
         self.log("  send_da: checksum device=0x%04X our=0x%04X %s"
                  % (csum, calc, "ok" if csum == calc else "MISMATCH"))
         fin = self.get_i16()
@@ -385,10 +392,7 @@ class FakeBootromSerial:
             self.sent.append(b)
             if len(self.sent) == self.size:
                 tx = bytes(self.sent)
-                calc = 0
-                for i in range(0, len(tx) - 1, 2):
-                    calc ^= tx[i] | (tx[i + 1] << 8)
-                self._reply(struct.pack(">H", calc))
+                self._reply(struct.pack(">H", payload_checksum(tx)))
                 self._reply(b"\x00\x00")
                 self.mode = "idle"
 
