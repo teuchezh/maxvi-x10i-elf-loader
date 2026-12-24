@@ -220,7 +220,36 @@ def wait_banner(ser, marker=b">", timeout=15.0, live=False):
     return (marker in buf), text
 
 
-def run_hardware(port, stub_path, banner_timeout, baud):
+def wait_for_reboot(timeout=25.0):
+    """After the reset probe is started: watch USB until the phone is back in
+    its normal firmware (MediaTek PID_0002 USB Mass Storage appears)."""
+    import phone_probe
+
+    print("Waiting for the phone to reboot into the stock firmware (up to %.0f s)..." % timeout)
+    sys.stdout.flush()
+    start = time.time()
+    prev = phone_probe.snapshot()
+    seen_gone = False
+    while time.time() - start < timeout:
+        time.sleep(0.7)
+        cur = phone_probe.snapshot()
+        for m in phone_probe.diff(prev, cur):
+            print(m)
+        sys.stdout.flush()
+        prev = cur
+        mt = [d for d in cur["usb"] if d["mediatek"]]
+        if not mt:
+            seen_gone = True
+        if any("PID_0002" in d["instance"] for d in mt):
+            print("\nSUCCESS: phone rebooted into the stock firmware (MTK USB Mass Storage PID_0002 is back).")
+            print("The stub executed: our code ran in RAM at 0x70009000. Nothing was written to flash.")
+            return 0
+    print("\nNo reboot observed within %.0f s (stub probably did not execute, or the reset did not happen)." % timeout)
+    print("Pull the battery for a few seconds to restore the phone. No flash was touched.")
+    return 3
+
+
+def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False):
     import serial  # pyserial
 
     try:
@@ -285,6 +314,15 @@ def run_hardware(port, stub_path, banner_timeout, baud):
         br.send_da(STUB_ADDR, blob)
         ser.reset_input_buffer()
         br.jump(STUB_ADDR)
+        if reset_probe:
+            print("Reset probe started; releasing the port and watching USB for a reboot...")
+            sys.stdout.flush()
+            try:
+                ser.close()
+            except Exception:
+                pass
+            ser = None
+            return wait_for_reboot(30.0)
         print("Jumped, waiting for stub banner (up to %.0f s)..." % banner_timeout)
         print("---- output from phone ----")
         sys.stdout.flush()
@@ -300,7 +338,8 @@ def run_hardware(port, stub_path, banner_timeout, baud):
         return 3
     finally:
         try:
-            ser.close()
+            if ser is not None:
+                ser.close()
         except Exception:
             pass
 
@@ -449,13 +488,19 @@ def main():
     ap.add_argument("--stub", default=DEFAULT_STUB, help="stub binary (default: Fernly stage 1)")
     ap.add_argument("--banner-timeout", type=float, default=15.0)
     ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--reset-probe", action="store_true",
+                    help="stub resets the phone instead of printing a banner; watch USB for the reboot")
     ap.add_argument("--selftest", action="store_true", help="run host-side protocol self-test, no hardware")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
     if not a.port:
         ap.error("port is required (or use --selftest)")
-    return run_hardware(a.port, a.stub, a.banner_timeout, a.baud)
+    if a.reset_probe and a.stub == DEFAULT_STUB:
+        a.stub = os.path.join(HERE, "stubs", "reset_probe.bin")
+    if a.reset_probe and a.banner_timeout == 15.0:
+        pass
+    return run_hardware(a.port, a.stub, a.banner_timeout, a.baud, reset_probe=a.reset_probe)
 
 
 if __name__ == "__main__":

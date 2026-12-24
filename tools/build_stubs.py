@@ -73,11 +73,32 @@ def build_stage1(gcc):
     return 0
 
 
+def build_reset_probe(gcc):
+    gcc = shutil.which(gcc) or gcc
+    ld = tool(gcc, "arm-none-eabi-ld")
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    src = os.path.join(HERE, "stubs_src", "reset_probe.S")
+    obj = os.path.join(BUILD, "reset_probe.o")
+    elf = os.path.join(BUILD, "reset_probe.elf")
+    out = os.path.join(HERE, "stubs", "reset_probe.bin")
+    run([gcc, "-march=armv5te", "-marm", "-c", src, "-o", obj])
+    run([ld, "-Ttext=0x70009000", "--entry=_start", "-o", elf, obj])
+    run([objcopy, "-O", "binary", elf, out])
+    size = os.path.getsize(out)
+    print("built %s (%d bytes)" % (out, size))
+    if not (8 <= size <= 64):
+        raise SystemExit("unexpected reset probe size: %d" % size)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
     a = ap.parse_args()
-    return build_stage1(a.gcc)
+    build_stage1(a.gcc)
+    build_reset_probe(a.gcc)
+    return 0
 
 
 if __name__ == "__main__":
