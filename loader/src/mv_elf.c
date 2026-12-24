@@ -215,13 +215,13 @@ int32_t mv_loader_validate(const void *image, uint32_t image_size,
     phoff = rd32(img + 28);
 
     /* --- Program header table -------------------------------------- */
-    if (rd16(img + 42) != ELF32_EHDR_SIZE) {
+    if (rd16(img + 40) != ELF32_EHDR_SIZE) {     /* e_ehsize  */
         return fail(r, MV_E_PHDR);
     }
-    if (rd16(img + 44) != ELF32_PHDR_SIZE) {
+    if (rd16(img + 42) != ELF32_PHDR_SIZE) {     /* e_phentsize */
         return fail(r, MV_E_PHDR);
     }
-    phnum = rd16(img + 46);
+    phnum = rd16(img + 44);                      /* e_phnum   */
     if (phnum == 0u || phnum == 0xFFFFu) {
         return fail(r, MV_E_PHDR);
     }

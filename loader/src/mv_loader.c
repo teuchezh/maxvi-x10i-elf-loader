@@ -413,7 +413,6 @@ int32_t mv_loader_exec(const void *image, uint32_t image_size,
     mv_load_report_t local;
     mv_load_report_t *r = (report != 0) ? report : &local;
     const uint8_t *img = (const uint8_t *)image;
-    const mv_platform_t *p;
     int32_t rc;
     uint32_t i, stack_top;
 

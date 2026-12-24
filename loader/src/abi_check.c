@@ -1,0 +1,16 @@
+/*
+ * abi_check.c - compile-time checks that the SDK/loader ABI layout matches the
+ * offsets hardcoded in crt0.S (app_exit slot) and the documented struct size.
+ */
+#include "maxvi_abi.h"
+#include <stddef.h>
+
+_Static_assert(sizeof(mv_api_t) == 80, "mv_api_t size must stay 80 bytes");
+_Static_assert(offsetof(mv_api_t, app_exit) == 72, "app_exit slot must stay at offset 72");
+_Static_assert(offsetof(mv_api_t, magic) == 0, "magic offset");
+_Static_assert(offsetof(mv_api_t, mem_alloc) == 12, "mem_alloc offset");
+_Static_assert(sizeof(mv_app_ctx_t) == 16, "mv_app_ctx_t size must stay 16 bytes");
+_Static_assert(offsetof(mv_app_ctx_t, api) == 0, "ctx->api offset");
+
+/* Keep ISO C happy about an empty translation unit. */
+typedef int mv_abi_check_dummy;
