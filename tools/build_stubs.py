@@ -171,6 +171,29 @@ def build_stage2_hello_stub(gcc):
     return 0
 
 
+def build_memprobe_stub(gcc):
+    """Stage2 memory probe (C) at 0x70006000 (tools/stubs_src/memprobe.c)."""
+    gcc = shutil.which(gcc) or gcc
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    srcs = [os.path.join(ROOT, "tools", "stage2", "crt0_stage2.S"),
+            os.path.join(HERE, "stubs_src", "memprobe.c")]
+    elf = os.path.join(BUILD, "memprobe.elf")
+    out = os.path.join(HERE, "stubs", "memprobe.bin")
+    run([gcc, "-march=armv5te", "-marm", "-mfloat-abi=soft", "-mno-unaligned-access",
+         "-Os", "-ffreestanding", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+         "-Wall", "-Wextra", "-Werror",
+         "-T", os.path.join(ROOT, "tools", "stage2", "stage2.ld"),
+         "-nostdlib", "-nostartfiles", "-Wl,--build-id=none"]
+        + srcs + ["-lgcc", "-o", elf])
+    run([objcopy, "-O", "binary", elf, out])
+    size = os.path.getsize(out)
+    print("built %s (%d bytes)" % (out, size))
+    if not (64 <= size <= 0x3000):
+        raise SystemExit("unexpected memprobe size: %d" % size)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
@@ -181,6 +204,7 @@ def main():
     build_usb_loader_stub(a.gcc)
     build_brom_hello_stub(a.gcc)
     build_stage2_hello_stub(a.gcc)
+    build_memprobe_stub(a.gcc)
     return 0
 
 
