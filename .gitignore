@@ -1,0 +1,18 @@
+# Firmware binaries and full flash dumps are never committed.
+firmware/*
+!firmware/README.md
+*.rar
+*.zip
+*.bin
+*.img
+*.dump
+
+# Build outputs
+build/
+*.o
+*.d
+*.elf
+*.map
+__pycache__/
+*.pyc
+.pytest_cache/
