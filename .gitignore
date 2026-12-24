@@ -6,6 +6,9 @@ firmware/*
 *.bin
 *.img
 *.dump
+# ...except the small rebuilt RAM stubs
+!tools/stubs/
+!tools/stubs/*.bin
 
 # Build outputs
 build/

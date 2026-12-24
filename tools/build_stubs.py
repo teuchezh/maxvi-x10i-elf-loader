@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""build_stubs.py - rebuild the small ARM stubs that are uploaded to RAM.
+
+Currently builds third_party/fernly6261_stage1 (BSD-2-Clause, Sean Cross /
+theverygaming/fernly6261) into tools/stubs/stage1_fernly.bin.
+
+The stage1 stub is linked at 0x70009000 (on-chip SRAM).  It takes over the
+USB serial endpoint from the BootROM, prints
+
+    Fernly stage 1 loader for 6261
+    Write four bytes of program size, then write program data...
+    >
+
+and then waits for a 4-byte little-endian size and that many bytes of stage 2
+(loaded at 0x70000000) which it jumps to.  Nothing is written to flash.
+
+Requires arm-none-eabi-gcc on PATH (or --gcc / ARM_GCC) and arm-none-eabi-ld
+/ objcopy next to it.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SRC = os.path.join(ROOT, "third_party", "fernly6261_stage1")
+OUT = os.path.join(HERE, "stubs", "stage1_fernly.bin")
+BUILD = os.path.join(ROOT, "build", "stubs")
+
+
+def tool(gcc, name):
+    d = os.path.dirname(gcc)
+    cand = os.path.join(d, name + (".exe" if os.name == "nt" else ""))
+    if os.path.exists(cand):
+        return cand
+    found = shutil.which(name)
+    if not found:
+        raise SystemExit("cannot find %s (pass --gcc)" % name)
+    return found
+
+
+def run(cmd):
+    print("+", " ".join('"%s"' % c if " " in c else c for c in cmd))
+    r = subprocess.run(cmd)
+    if r.returncode != 0:
+        raise SystemExit("command failed: %s" % cmd[0])
+
+
+def build_stage1(gcc):
+    gcc = shutil.which(gcc) or gcc
+    ld = tool(gcc, "arm-none-eabi-ld")
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    cflags = ["-march=armv5te", "-mfloat-abi=soft", "-Os", "-I" + os.path.join(SRC, "include"),
+              "-marm", "-fno-stack-protector", "-ffreestanding"]
+    objs = []
+    for name in ("start.S", "stage1.c", "serial.c", "vectors.c"):
+        obj = os.path.join(BUILD, name + ".o")
+        run([gcc] + cflags + ["-c", os.path.join(SRC, name), "-o", obj])
+        objs.append(obj)
+    libgcc = subprocess.check_output([gcc, "-print-libgcc-file-name"]).decode().strip()
+    elf = os.path.join(BUILD, "stage1_fernly.elf")
+    run([ld, "--nostdlib", "-T", os.path.join(SRC, "stage1.ld"), "--entry=reset_handler",
+         "-o", elf] + objs + [libgcc])
+    run([objcopy, "-S", "-O", "binary", elf, OUT])
+    size = os.path.getsize(OUT)
+    print("built %s (%d bytes)" % (OUT, size))
+    if not (4096 < size < 8192):
+        raise SystemExit("unexpected stage1 size: %d" % size)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
+    a = ap.parse_args()
+    return build_stage1(a.gcc)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

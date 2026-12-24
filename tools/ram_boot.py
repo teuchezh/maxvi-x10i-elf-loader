@@ -1,0 +1,444 @@
+﻿#!/usr/bin/env python3
+"""ram_boot.py - upload a small stub to MT6261 on-chip SRAM via BootROM and run it.
+
+This is the first RAM-only test for the MAXVI X10i.  It follows the sequence
+used by the Fernly project (github.com/theverygaming/fernly6261): after the
+BootROM handshake it disables the watchdog, remaps flash away from address 0,
+uploads a stub with command 0xD7 and starts it with command 0xD5.
+
+Nothing is written to flash.  A power cycle (battery pull) restores the phone
+regardless of the stub's behaviour.
+
+Default stub: tools/stubs/stage1_fernly.bin (Fernly stage 1, linked at
+0x70009000).  When it starts it prints
+
+    Fernly stage 1 loader for 6261
+    Write four bytes of program size, then write program data...
+    >
+
+on the same USB serial port.  Seeing that '>' banner proves that our code is
+executing on the phone.
+
+Usage:
+    python tools/ram_boot.py COM16
+    python tools/ram_boot.py COM16 --stub tools/stubs/stage1_fernly.bin
+    python tools/ram_boot.py --selftest
+
+Start the command first, then put the phone into BootROM mode:
+    phone off -> hold green Call key -> plug USB cable -> hold 3-5 s.
+"""
+import argparse
+import os
+import struct
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_STUB = os.path.join(HERE, "stubs", "stage1_fernly.bin")
+STUB_ADDR = 0x70009000
+
+BANNER = bytes([0xA0, 0x0A, 0x50, 0x05])
+BANNER_RESP = bytes([0x5F, 0xF5, 0xAF, 0xFA])
+
+
+class ProtoError(RuntimeError):
+    pass
+
+
+class Link:
+    """Byte link to the BootROM (wrap pyserial.Serial or an in-memory fake)."""
+
+    def __init__(self, ser):
+        self.s = ser
+
+    def write(self, data):
+        self.s.write(data)
+
+    def read(self, n):
+        data = self.s.read(n)
+        if len(data) != n:
+            raise ProtoError("timeout: wanted %d bytes, got %d (%s)" % (n, len(data), data.hex()))
+        return data
+
+    def xfer(self, data):
+        """Write data and read the same number of bytes (BootROM echo)."""
+        self.write(data)
+        return self.read(len(data))
+
+    def drain(self):
+        out = b""
+        try:
+            while True:
+                b = self.s.read(256)
+                if not b:
+                    break
+                out += b
+        except Exception:
+            pass
+        return out
+
+
+class Bootrom:
+    def __init__(self, link, log=print):
+        self.l = link
+        self.log = log
+
+    def hello(self):
+        for tx, rx in zip(BANNER, BANNER_RESP):
+            self.l.write(bytes([tx]))
+            r = self.l.read(1)
+            if r != bytes([rx]):
+                raise ProtoError("banner: sent 0x%02X, wanted 0x%02X, got %s" % (tx, rx, r.hex()))
+            self.log("  handshake %02X -> %02X ok" % (tx, rx))
+
+    def cmd(self, c):
+        r = self.l.xfer(bytes([c]))
+        if r != bytes([c]):
+            raise ProtoError("command 0x%02X was not echoed (got %s)" % (c, r.hex()))
+
+    def _echo(self, data):
+        r = self.l.xfer(data)
+        if r != data:
+            raise ProtoError("echo mismatch: sent %s, got %s" % (data.hex(), r.hex()))
+
+    def get_i16(self):
+        return struct.unpack(">H", self.l.read(2))[0]
+
+    def get_i32(self):
+        return struct.unpack(">I", self.l.read(4))[0]
+
+    # --- reads/writes: framing known to work on this phone (mtreader) ------
+    def read16_old(self, addr, nwords):
+        """Command 0xA2: read 16-bit words, bytes come back swapped per word."""
+        r = self.l.xfer(b"\xA2" + struct.pack(">II", addr, nwords))
+        if r != b"\xA2" + struct.pack(">II", addr, nwords):
+            raise ProtoError("read16 echo mismatch: %s" % r.hex())
+        data = self.l.read(nwords * 2)
+        out = bytearray(data)
+        for i in range(0, len(out) - 1, 2):
+            out[i], out[i + 1] = out[i + 1], out[i]
+        return bytes(out)
+
+    def write16_new(self, addr, value):
+        """Command 0xD2: responses are fixed status 0x0001 (as in mtreader)."""
+        self.cmd(0xD2)
+        self._echo(struct.pack(">II", addr, 1))
+        st1 = self.l.read(2)
+        self.l.write(struct.pack(">H", value & 0xFFFF))
+        st2 = self.l.read(2)
+        if st1 != b"\x00\x01" or st2 != b"\x00\x01":
+            raise ProtoError("write16(0x%08X, 0x%04X) status %s %s" % (addr, value, st1.hex(), st2.hex()))
+
+    def write32_new(self, addr, value):
+        """Command 0xD4: responses are fixed status 0x0001 (as in mtreader)."""
+        self.cmd(0xD4)
+        self._echo(struct.pack(">II", addr, 1))
+        st1 = self.l.read(2)
+        self.l.write(struct.pack(">I", value & 0xFFFFFFFF))
+        st2 = self.l.read(2)
+        if st1 != b"\x00\x01" or st2 != b"\x00\x01":
+            raise ProtoError("write32(0x%08X, 0x%08X) status %s %s" % (addr, value, st1.hex(), st2.hex()))
+
+    # --- send-and-jump (Fernly framing, echoed parameters) -----------------
+    def send_da(self, addr, blob):
+        self.log("  send_da: addr=0x%08X size=%d" % (addr, len(blob)))
+        self.cmd(0xD7)
+        self._echo(struct.pack(">II", addr, len(blob)))
+        self._echo(struct.pack(">I", 2))        # "signature length" field
+        st = self.get_i16()
+        self.log("  send_da: first status 0x%04X" % st)
+        if st != 0:
+            raise ProtoError("send_da rejected, status 0x%04X" % st)
+        tx = bytearray(blob)
+        tx[-1] ^= 0xFF
+        self.l.write(bytes(tx))
+        csum = self.get_i16()
+        # fernly computes XOR of host-endian 16-bit words of the transmitted data
+        calc = 0
+        for i in range(0, len(tx) - 1, 2):
+            calc ^= tx[i] | (tx[i + 1] << 8)
+        self.log("  send_da: checksum device=0x%04X our=0x%04X %s"
+                 % (csum, calc, "ok" if csum == calc else "MISMATCH"))
+        fin = self.get_i16()
+        if fin != 0:
+            raise ProtoError("send_da final status 0x%04X" % fin)
+        if csum != calc:
+            raise ProtoError("send_da checksum mismatch")
+
+    def jump(self, addr):
+        self.log("  jump: addr=0x%08X" % addr)
+        self.cmd(0xD5)
+        self._echo(struct.pack(">I", addr))
+        st = self.get_i16()
+        self.log("  jump: status 0x%04X" % st)
+        if st != 0:
+            raise ProtoError("jump rejected, status 0x%04X" % st)
+
+
+def wait_banner(ser, marker=b">", timeout=15.0, echo_chars=True):
+    """Read whatever the stub prints until `marker` appears or timeout."""
+    end = time.time() + timeout
+    buf = b""
+    text = ""
+    while time.time() < end:
+        try:
+            chunk = ser.read(256)
+        except Exception as e:  # port re-enumerated or closed
+            text += "\n[read error: %r]" % (e,)
+            break
+        if chunk:
+            buf += chunk
+            try:
+                text += chunk.decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            if marker in buf:
+                return True, text
+        else:
+            # short idle slice; keep going until timeout
+            pass
+    return (marker in buf), text
+
+
+def run_hardware(port, stub_path, banner_timeout, baud):
+    import serial  # pyserial
+
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    if len(stub_path) == 0:
+        raise SystemExit("empty stub path")
+    blob = open(stub_path, "rb").read()
+    if not (16 <= len(blob) <= 0x6000):
+        raise SystemExit("stub size %d looks wrong for on-chip SRAM" % len(blob))
+    if STUB_ADDR + len(blob) > 0x7000B000:
+        raise SystemExit("stub overlaps the stack at 0x7000A000+")
+
+    print("Stub: %s (%d bytes) -> 0x%08X" % (stub_path, len(blob), STUB_ADDR))
+    print("Turn the phone OFF, hold the green Call key, plug the USB cable in,")
+    print("and keep holding the key for 3-5 seconds.\n")
+
+    ser = None
+    while ser is None:
+        try:
+            ser = serial.Serial(port, baud, timeout=0.15, write_timeout=2.0, rtscts=True, dsrdtr=True)
+        except Exception:
+            time.sleep(0.05)
+    link = Link(ser)
+    br = Bootrom(link)
+    try:
+        # 1. handshake: retry 0xA0 until 0x5F
+        deadline = time.time() + 20.0
+        while True:
+            if time.time() > deadline:
+                raise ProtoError("no BootROM answer on %s" % port)
+            try:
+                ser.timeout = 0.15
+                ser.write(b"\xA0")
+                r = ser.read(1)
+            except Exception as e:
+                raise ProtoError("port error during handshake: %r" % (e,))
+            if r == b"\x5F":
+                break
+        print("BootROM answered 0x5F")
+        for tx, rx in zip(BANNER[1:], BANNER_RESP[1:]):
+            ser.write(bytes([tx]))
+            r = ser.read(1)
+            if r != bytes([rx]):
+                raise ProtoError("banner: wanted %02X got %s" % (rx, r.hex()))
+        print("Banner handshake complete")
+
+        ser.timeout = 2.0
+        ser.reset_input_buffer()
+        chip = struct.unpack("<H", br.read16_old(0x80000008, 1))[0]
+        hw = struct.unpack("<H", br.read16_old(0x80000000, 1))[0]
+        print("Chip ID: 0x%04X   hardware config: 0x%04X" % (chip, hw))
+        if chip != 0x6261:
+            raise ProtoError("unexpected chip id 0x%04X" % chip)
+
+        br.write16_new(0xA0030000, 0x2200)   # disable system watchdog
+        print("Watchdog disabled")
+        br.write32_new(0xA0510000, 2)        # remap flash away from 0
+        print("Address remap set (0xA0510000 = 2)")
+
+        br.send_da(STUB_ADDR, blob)
+        ser.reset_input_buffer()
+        br.jump(STUB_ADDR)
+        print("Jumped, waiting for stub banner (up to %.0f s)..." % banner_timeout)
+        ser.timeout = 0.2
+        ok, text = wait_banner(ser, b">", banner_timeout)
+        print("---- received from stub ----")
+        print(text)
+        print("----------------------------")
+        if ok:
+            print("SUCCESS: stub is running on the phone and printed the '>' prompt.")
+            print("The phone now waits in RAM for a stage-2 image; nothing was written to flash.")
+            print("To go back: unplug the cable and pull the battery for a few seconds.")
+            return 0
+        print("FAILED: no '>' banner within %.0f s. No flash was touched; power-cycle the phone." % banner_timeout)
+        return 3
+    finally:
+        try:
+            ser.close()
+        except Exception:
+            pass
+
+
+class FakeBootromSerial:
+    """In-memory BootROM model used only by --selftest (no hardware)."""
+
+    def __init__(self, stub):
+        self.stub = stub
+        self.rx = bytearray()    # bytes the host will read
+        self.buf = bytearray()   # parameter bytes being collected
+        self.sent = bytearray()  # payload bytes of send_da
+        self.mode = "idle"
+        self.hello_idx = 0
+        self.addr = self.size = 0
+        self.jumped = False
+        self.timeout = 0.2
+        self.hello_resp = [0x5F, 0xF5, 0xAF, 0xFA]
+        self.hello_next = [0x0A, 0x50, 0x05]
+
+    def _reply(self, data):
+        self.rx += data
+
+    def write(self, data):
+        for b in data:
+            self._feed(b)
+
+    def _feed(self, b):
+        m = self.mode
+        if m == "hello":
+            self._reply(bytes([self.hello_resp[self.hello_idx]]))
+            self.hello_idx += 1
+            if self.hello_idx == 4:
+                self.mode = "idle"
+            return
+        if m == "idle":
+            if b == 0xA0:
+                self._reply(b"\x5F")
+                self.mode = "hello"
+                self.hello_idx = 1
+                return
+            self._reply(bytes([b]))
+            self.cmd = b
+            self.buf = bytearray()
+            if b == 0xA2:
+                self.mode = "r16"
+            elif b == 0xD2:
+                self.mode = "w16a"
+            elif b == 0xD4:
+                self.mode = "w32a"
+            elif b == 0xD7:
+                self.mode = "da"
+            elif b == 0xD5:
+                self.mode = "d5a"
+            else:
+                raise AssertionError("fake: unknown command %02X" % b)
+            return
+        if m in ("r16", "w16a", "w32a", "da", "d5a"):
+            self.buf.append(b)
+            self._reply(bytes([b]))
+            n = {"r16": 8, "w16a": 8, "w32a": 8, "da": 12, "d5a": 4}[m]
+            if len(self.buf) < n:
+                return
+            if m == "r16":
+                addr, _ = struct.unpack(">II", bytes(self.buf))
+                val = 0x6261 if addr == 0x80000008 else 0x1234
+                self._reply(struct.pack("<H", val)[::-1])
+                self.mode = "idle"
+            elif m == "w16a":
+                self._reply(b"\x00\x01")
+                self.mode = "w16d"
+                self.buf = bytearray()
+            elif m == "w32a":
+                self._reply(b"\x00\x01")
+                self.mode = "w32d"
+                self.buf = bytearray()
+            elif m == "da":
+                self.addr, self.size, _sig = struct.unpack(">III", bytes(self.buf))
+                self.sent = bytearray()
+                self._reply(b"\x00\x00")
+                self.mode = "dad"
+            elif m == "d5a":
+                self.jumped = True
+                self._reply(b"\x00\x00")
+                self._reply(b"Fernly stage 1 loader for 6261\r\nWrite four bytes...\r\n>")
+                self.mode = "idle"
+            return
+        if m in ("w16d", "w32d"):
+            self.buf.append(b)
+            if len(self.buf) == (2 if m == "w16d" else 4):
+                self._reply(b"\x00\x01")
+                self.mode = "idle"
+            return
+        if m == "dad":
+            self.sent.append(b)
+            if len(self.sent) == self.size:
+                tx = bytes(self.sent)
+                calc = 0
+                for i in range(0, len(tx) - 1, 2):
+                    calc ^= tx[i] | (tx[i + 1] << 8)
+                self._reply(struct.pack(">H", calc))
+                self._reply(b"\x00\x00")
+                self.mode = "idle"
+
+    def read(self, n):
+        out = bytes(self.rx[:n])
+        del self.rx[:n]
+        return out
+
+    def reset_input_buffer(self):
+        self.rx.clear()
+
+    def close(self):
+        pass
+
+
+def selftest():
+    stub = open(DEFAULT_STUB, "rb").read()
+    fake = FakeBootromSerial(stub)
+    link = Link(fake)
+    br = Bootrom(link, log=lambda *a: None)
+    for tx, rx in zip(BANNER, BANNER_RESP):
+        fake.write(bytes([tx]))
+        assert fake.read(1) == bytes([rx]), "banner response"
+    chip = struct.unpack("<H", br.read16_old(0x80000008, 1))[0]
+    assert chip == 0x6261, hex(chip)
+    br.write16_new(0xA0030000, 0x2200)
+    br.write32_new(0xA0510000, 2)
+    fake.reset_input_buffer()
+    br.send_da(STUB_ADDR, stub)
+    br.jump(STUB_ADDR)
+    ok, text = wait_banner(fake, b">", 2.0)
+    assert ok and "Fernly stage 1" in text
+    assert fake.addr == STUB_ADDR and fake.size == len(stub) and fake.jumped
+    assert bytes(fake.sent[:-1]) == stub[:-1] and fake.sent[-1] == (stub[-1] ^ 0xFF)
+    print("selftest OK: framing, checksum, jump, banner; stub size", len(stub))
+    return 0
+
+def main():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        except Exception:
+            pass
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("port", nargs="?", help="BootROM COM port (e.g. COM16)")
+    ap.add_argument("--stub", default=DEFAULT_STUB, help="stub binary (default: Fernly stage 1)")
+    ap.add_argument("--banner-timeout", type=float, default=15.0)
+    ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--selftest", action="store_true", help="run host-side protocol self-test, no hardware")
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    if not a.port:
+        ap.error("port is required (or use --selftest)")
+    return run_hardware(a.port, a.stub, a.banner_timeout, a.baud)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
