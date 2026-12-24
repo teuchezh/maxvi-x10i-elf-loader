@@ -55,7 +55,7 @@ def usb_devices_windows():
     ps = (
         "Get-PnpDevice -PresentOnly | "
         "Where-Object { $_.InstanceId -like 'USB\\*' } | "
-        "Select-Object Status,Class,FriendlyName,InstanceId | ConvertTo-Json -Compress"
+        "Select-Object Status,Class,FriendlyName,InstanceId,Problem | ConvertTo-Json -Compress"
     )
     try:
         r = subprocess.run(
@@ -81,6 +81,7 @@ def usb_devices_windows():
             "name": d.get("FriendlyName") or "",
             "class": d.get("Class") or "",
             "status": d.get("Status") or "",
+            "problem": d.get("Problem") or "",
             "mediatek": "VID_0E8D" in inst,
         })
     return sorted(out, key=lambda x: x["instance"])
@@ -106,7 +107,8 @@ def fmt_snapshot(s):
             lines.append("    (none)")
         for d in s["usb"]:
             flag = "  <== MEDIATEK" if d["mediatek"] else ""
-            lines.append("    %-9s %-62s %s%s" % (d["status"], d["instance"], d["name"], flag))
+            prob = "" if d.get("problem") in ("", "CM_PROB_NONE") else "  [%s]" % d["problem"]
+            lines.append("    %-9s %-58s %-6s %s%s%s" % (d["status"], d["instance"], d["class"], d["name"], prob, flag))
     return "\n".join(lines)
 
 
@@ -134,6 +136,12 @@ def diff(prev, cur):
 
 
 def main():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        except Exception:
+            pass
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
