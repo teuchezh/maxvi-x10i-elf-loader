@@ -86,7 +86,7 @@ def scan(img: alice.Image, lo: int, hi: int):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help='VA, off=0x..., or literal string')
-    ap.add_argument("--len", type=int, default=0, help="length of the target range (default: len(string) or 1)")
+    ap.add_argument("--len", type=lambda s: int(s, 0), default=0, help="length of the target range (default: len(string) or 1)")
     ap.add_argument("--image", default=None)
     a = ap.parse_args(argv)
     img = Image(a.image)
