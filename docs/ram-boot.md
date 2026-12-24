@@ -105,6 +105,15 @@ SUCCESS: stub is running on the phone and printed the '>' prompt.
    `lcd_fill_rect`, эмулирует файл `/test.txt`, `debug_write` выводит текст
    приложения в USB, после прогона — отчёт и сброс.
 
+8. **`stage2_app.bin` на телефоне — УСПЕХ.** После исправления `volatile`
+   для цикла задержки: `mv_loader_exec rc = 42 (app exit code)`,
+   `Hello X10i ELF!` (вывод приложения через `debug_write`),
+   `app_results: magic=1 data=1 bss_nonzero=0 heap=1 file=1 rect=1 delay=8`,
+   `display: fills=53 pixels=77004 hash=0x4D10427B` (совпадает с расчётом:
+   76800 + 24 + 128 + 48 + 4 пикселей, 1+1+2+48+1 вызовов),
+   `bss canary=0x12345678`, затем телефон сам сбросился в штатную прошивку.
+   Итог: ELF-загрузчик и приложение работают на реальном MT6261D.
+
 ## Самопроверка без телефона
 
 ```powershell
