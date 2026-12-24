@@ -171,15 +171,15 @@ def build_stage2_hello_stub(gcc):
     return 0
 
 
-def build_memprobe_stub(gcc):
-    """Stage2 memory probe (C) at 0x70006000 (tools/stubs_src/memprobe.c)."""
+def _build_c_stage2(gcc, src_name, out_name, min_size=64, max_size=0x3000):
+    """Compile tools/stubs_src/<src_name>.c + crt0_stage2.S as a flat stage2 at 0x70006000."""
     gcc = shutil.which(gcc) or gcc
     objcopy = tool(gcc, "arm-none-eabi-objcopy")
     os.makedirs(BUILD, exist_ok=True)
     srcs = [os.path.join(ROOT, "tools", "stage2", "crt0_stage2.S"),
-            os.path.join(HERE, "stubs_src", "memprobe.c")]
-    elf = os.path.join(BUILD, "memprobe.elf")
-    out = os.path.join(HERE, "stubs", "memprobe.bin")
+            os.path.join(HERE, "stubs_src", src_name + ".c")]
+    elf = os.path.join(BUILD, out_name + ".elf")
+    out = os.path.join(HERE, "stubs", out_name + ".bin")
     run([gcc, "-march=armv5te", "-marm", "-mfloat-abi=soft", "-mno-unaligned-access",
          "-Os", "-ffreestanding", "-fno-builtin", "-fno-common", "-fno-stack-protector",
          "-Wall", "-Wextra", "-Werror",
@@ -189,9 +189,17 @@ def build_memprobe_stub(gcc):
     run([objcopy, "-O", "binary", elf, out])
     size = os.path.getsize(out)
     print("built %s (%d bytes)" % (out, size))
-    if not (64 <= size <= 0x3000):
-        raise SystemExit("unexpected memprobe size: %d" % size)
+    if not (min_size <= size <= max_size):
+        raise SystemExit("unexpected %s size: %d" % (out_name, size))
     return 0
+
+
+def build_memprobe_stub(gcc):
+    return _build_c_stage2(gcc, "memprobe", "memprobe")
+
+
+def build_psram_test_stub(gcc):
+    return _build_c_stage2(gcc, "psram_test", "psram_test")
 
 
 def main():
@@ -205,6 +213,7 @@ def main():
     build_brom_hello_stub(a.gcc)
     build_stage2_hello_stub(a.gcc)
     build_memprobe_stub(a.gcc)
+    build_psram_test_stub(a.gcc)
     return 0
 
 

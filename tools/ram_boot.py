@@ -413,11 +413,16 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
             if not (1 <= len(payload) <= 0x3000):
                 print("stage2 size %d does not fit the 0x70006000..0x70009000 window" % len(payload))
                 return 4
+            # 4 pad bytes: with odd-sized payloads the last byte of the usb_uart_read
+            # transfer has been observed to come through as 0 (memprobe lost the final
+            # 'F' of its digits table).  The padding absorbs that, and also keeps the
+            # payload's end away from the top of the window.
+            payload += b"\x00\x00\x00\x00"
             ser.reset_input_buffer()
             ser.write(struct.pack("<I", len(payload)))   # 4-byte little-endian size
             ser.write(payload)
             ser.flush()
-            print("Sent stage 2: %s (%d bytes) -> 0x70006000." % (stage2_path, len(payload)))
+            print("Sent stage 2: %s (%d bytes + 4 pad) -> 0x70006000." % (stage2_path, len(payload) - 4))
             print("Reading stage-2 output (up to %.0f s)..." % stage2_timeout)
             print("---- stage 2 output ----")
             sys.stdout.flush()
