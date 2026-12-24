@@ -207,7 +207,7 @@ void stage2_main(void)
     mv_load_report_t rep;
     volatile uint32_t *res = (volatile uint32_t *)APP_RESULTS_ADDR;
     int32_t rc;
-    uint32_t spin;
+    volatile uint32_t spin;          /* volatile: -Os must not delete the delay loop */
 
     g_bss_canary = 0x12345678u;      /* must read back intact: .bss zeroed by crt0 */
 
