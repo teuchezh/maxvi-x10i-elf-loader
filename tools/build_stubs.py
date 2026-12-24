@@ -202,6 +202,27 @@ def build_psram_test_stub(gcc):
     return _build_c_stage2(gcc, "psram_test", "psram_test")
 
 
+def build_usb_loader_hi_stub(gcc):
+    """Stub at 0x70009000 that loads stage 2 to 0x70006800 (not 0x70006000,
+    which would overwrite the BootROM USB RX state at 0x70006000..0x70006598)."""
+    gcc = shutil.which(gcc) or gcc
+    ld = tool(gcc, "arm-none-eabi-ld")
+    objcopy = tool(gcc, "arm-none-eabi-objcopy")
+    os.makedirs(BUILD, exist_ok=True)
+    src = os.path.join(HERE, "stubs_src", "usb_loader_hi.S")
+    obj = os.path.join(BUILD, "usb_loader_hi.o")
+    elf = os.path.join(BUILD, "usb_loader_hi.elf")
+    out = os.path.join(HERE, "stubs", "usb_loader_hi.bin")
+    run([gcc, "-march=armv5te", "-marm", "-c", src, "-o", obj])
+    run([ld, "-Ttext=0x70009000", "--entry=_start", "-o", elf, obj])
+    run([objcopy, "-O", "binary", elf, out])
+    size = os.path.getsize(out)
+    print("built %s (%d bytes)" % (out, size))
+    if not (64 <= size <= 1024):
+        raise SystemExit("unexpected usb_loader_hi size: %d" % size)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gcc", default=os.environ.get("ARM_GCC", "arm-none-eabi-gcc"))
@@ -214,6 +235,7 @@ def main():
     build_stage2_hello_stub(a.gcc)
     build_memprobe_stub(a.gcc)
     build_psram_test_stub(a.gcc)
+    build_usb_loader_hi_stub(a.gcc)
     return 0
 
 
