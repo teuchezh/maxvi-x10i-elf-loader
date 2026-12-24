@@ -188,28 +188,35 @@ class Bootrom:
             raise ProtoError("jump rejected, status 0x%04X" % st)
 
 
-def wait_banner(ser, marker=b">", timeout=15.0, echo_chars=True):
-    """Read whatever the stub prints until `marker` appears or timeout."""
+def wait_banner(ser, marker=b">", timeout=15.0, live=False):
+    """Read whatever the stub prints until `marker` appears or timeout.
+
+    With live=True incoming text is written to stdout immediately and a dot
+    is printed every second of silence, so the user can see the script is
+    still waiting (and sees a banner the moment it arrives)."""
     end = time.time() + timeout
     buf = b""
     text = ""
+    next_tick = time.time() + 1.0
     while time.time() < end:
         try:
             chunk = ser.read(256)
-        except Exception as e:  # port re-enumerated or closed
+        except Exception as e:  # port was closed/re-enumerated
             text += "\n[read error: %r]" % (e,)
             break
         if chunk:
             buf += chunk
-            try:
-                text += chunk.decode("utf-8", errors="replace")
-            except Exception:
-                pass
+            t = chunk.decode("utf-8", errors="replace")
+            text += t
+            if live:
+                sys.stdout.write(t)
+                sys.stdout.flush()
             if marker in buf:
                 return True, text
-        else:
-            # short idle slice; keep going until timeout
-            pass
+        elif live and time.time() >= next_tick:
+            sys.stdout.write(".")
+            sys.stdout.flush()
+            next_tick = time.time() + 1.0
     return (marker in buf), text
 
 
@@ -279,11 +286,11 @@ def run_hardware(port, stub_path, banner_timeout, baud):
         ser.reset_input_buffer()
         br.jump(STUB_ADDR)
         print("Jumped, waiting for stub banner (up to %.0f s)..." % banner_timeout)
+        print("---- output from phone ----")
+        sys.stdout.flush()
         ser.timeout = 0.2
-        ok, text = wait_banner(ser, b">", banner_timeout)
-        print("---- received from stub ----")
-        print(text)
-        print("----------------------------")
+        ok, text = wait_banner(ser, b">", banner_timeout, live=True)
+        print("\n---------------------------")
         if ok:
             print("SUCCESS: stub is running on the phone and printed the '>' prompt.")
             print("The phone now waits in RAM for a stage-2 image; nothing was written to flash.")

@@ -3,7 +3,9 @@
 
 void reset_handler(void) {
 	extern int main(int argc, char **argv);
-	serial_puts("Reset exception\n");
+	/* MAXVI X10i test patch: do not print before serial_init(); with a
+	 * zeroed .bss send_max is 0 and serial_putc() would wait forever for a
+	 * USB IN interrupt that the BootROM has not enabled. */
 	main(1, 0);
 	return;
 }

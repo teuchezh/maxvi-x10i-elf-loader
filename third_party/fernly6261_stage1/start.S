@@ -4,6 +4,17 @@
 reset:
 	ldr	r0, =0x7000affc // stack_start
 	mov	sp, r0
+
+	/* MAXVI X10i test patch: the BootROM does not zero .bss when it copies
+	 * the payload, so clear it here before any C code relies on it. */
+	ldr	r1, =_sbss
+	ldr	r2, =_ebss
+	mov	r3, #0
+bss_clear_loop:
+	cmp	r1, r2
+	strlo	r3, [r1], #4
+	blo	bss_clear_loop
+
 	mov	r2, #0xffffffff
 	ldr	r1, =0x7000a000 // stack_end
 
