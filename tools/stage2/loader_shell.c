@@ -880,21 +880,6 @@ static void p_delay_ms(void *u, uint32_t ms)
  * One open read-only file at a time (enough for config/WAD streaming and
  * for any single-file app).  Handles are 1 (open) or -1; g_app_file and
  * g_app_file_open are declared with the launcher above. */
-static uint32_t g_io_calls, g_io_bytes, g_io_seeks, g_io_t0;
-
-static void io_log(void)
-{
-    out_str("[io] reads=");
-    out_dec(g_io_calls);
-    out_str(" bytes=");
-    out_dec(g_io_bytes);
-    out_str(" seeks=");
-    out_dec(g_io_seeks);
-    out_str(" ms=");
-    out_dec(gpt_millis() - g_io_t0);
-    out_str("\r\n");
-}
-
 static int32_t p_file_open(void *u, const char *p, uint32_t flags)
 {
     int r;
@@ -909,11 +894,6 @@ static int32_t p_file_open(void *u, const char *p, uint32_t flags)
         return -1;
     }
     g_app_file_open = 1;
-    g_io_calls = 0;
-    g_io_bytes = 0;
-    g_io_seeks = 0;
-    g_io_t0 = gpt_millis();
-    out_str("[io] opened\r\n");
     return 1;
 }
 
@@ -926,15 +906,7 @@ static int32_t p_file_read(void *u, int32_t fd, void *buf, uint32_t len)
         return -1;
     }
     r = fat_read(&g_app_file, buf, len);
-    if (r < 0) {
-        return -1;
-    }
-    g_io_calls++;
-    g_io_bytes += (uint32_t)r;
-    if ((g_io_calls & 63u) == 0u) {
-        io_log();
-    }
-    return r;
+    return (r < 0) ? -1 : r;
 }
 
 static int32_t p_file_write(void *u, int32_t fd, const void *buf, uint32_t len)
@@ -964,10 +936,6 @@ static int32_t p_file_seek(void *u, int32_t fd, int32_t off, uint32_t whence)
     if (fat_seek(&g_app_file, (uint32_t)pos) != FAT_OK) {
         return -1;
     }
-    g_io_seeks++;
-    if ((g_io_seeks & 255u) == 0u) {
-        io_log();
-    }
     return pos;
 }
 
@@ -979,7 +947,6 @@ static int32_t p_file_close(void *u, int32_t fd)
     }
     g_app_file_open = 0;
     g_app_file.valid = 0;
-    io_log();
     return 0;
 }
 

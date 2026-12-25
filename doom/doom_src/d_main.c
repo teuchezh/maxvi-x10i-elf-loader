@@ -280,17 +280,8 @@ void D_Display (void)
 	HU_Drawer ();
     
     // clean up border stuff
-    printf ("D_Display: palette (state=%i old=%i)\n", gamestate, oldgamestate);
     if (gamestate != oldgamestate && gamestate != GS_LEVEL)
-    {
-	byte *pp;
-	printf ("D_Display: find PLAYPAL\n");
-	printf ("D_Display: PLAYPAL lump=%i\n", W_GetNumForName ("PLAYPAL"));
-	pp = W_CacheLumpName ("PLAYPAL", PU_CACHE);
-	printf ("D_Display: PLAYPAL at %p\n", pp);
-	I_SetPalette (pp);
-    }
-    printf ("D_Display: palette ok\n");
+	I_SetPalette (W_CacheLumpName ("PLAYPAL",PU_CACHE));
 
     // see if the border needs to be initially drawn
     if (gamestate == GS_LEVEL && oldgamestate != GS_LEVEL)
@@ -330,20 +321,27 @@ void D_Display (void)
 
 
     // menus go directly to the screen
-    printf ("D_Display: menu/net\n");
     M_Drawer ();          // menu is drawn even on top of everything
     NetUpdate ();         // send out any new accumulation
-    printf ("D_Display: menu/net ok wipe=%i\n", wipe);
 
 
     // normal update
     if (!wipe)
     {
 	I_FinishUpdate ();              // page flip or blit buffer
-	printf ("D_Display: finish ok\n");
 	return;
     }
-    
+
+#ifdef EMBEDDED
+    /*
+     * MAXVI X10i: do not play the screen-melt animation.  At phone frame
+     * rates it takes tens of seconds and ignores input meanwhile; just show
+     * the final screen of the transition.
+     */
+    wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
+    I_FinishUpdate ();
+    return;
+#else
     // wipe update
     wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
 
@@ -355,11 +353,6 @@ void D_Display (void)
 	{
 	    nowtime = I_GetTime ();
 	    tics = nowtime - wipestart;
-#ifdef EMBEDDED
-	    if (!tics) {
-		sys_wait_ms(1);      /* let api->millis() advance */
-	    }
-#endif
 	} while (!tics);
 	wipestart = nowtime;
 	done = wipe_ScreenWipe(wipe_Melt
@@ -368,6 +361,7 @@ void D_Display (void)
 	M_Drawer ();                            // menu is drawn even on top of wipes
 	I_FinishUpdate ();                      // page flip or blit buffer
     } while (!done);
+#endif
 }
 
 
@@ -379,7 +373,6 @@ extern  boolean         demorecording;
 
 void D_DoomLoop (void)
 {
-    static int dbg_loop;
     if (demorecording)
 	G_BeginRecording ();
 		
@@ -391,9 +384,7 @@ void D_DoomLoop (void)
 	debugfile = fopen (filename,"w");
     }
 	
-    printf ("D_DoomLoop: init graphics\n");
     I_InitGraphics ();
-    printf ("D_DoomLoop: graphics ok\n");
 
     while (1)
     {
@@ -417,18 +408,24 @@ void D_DoomLoop (void)
 	{
 	    TryRunTics (); // will run at least one tic
 	}
-	if (dbg_loop < 3) {
-	    printf ("D_DoomLoop: tryruntics done %i (gametic=%i state=%i)\n", dbg_loop, gametic, gamestate);
-	}
 		
 	S_UpdateSounds (players[consoleplayer].mo);// move positional sounds
 
 	// Update display, next frame, with current state.
 	D_Display ();
-	if (dbg_loop < 3) {
-	    printf ("D_DoomLoop: display done %i\n", dbg_loop);
-	    dbg_loop++;
+#ifdef EMBEDDED
+	{
+	    static int fcount;
+	    static uint32_t ft0;
+
+	    if (fcount == 0) {
+		fcount = 1;
+		ft0 = sys_timer_ms();
+	    } else if (++fcount == 12) {
+		printf ("doom: 10 frames in %u ms\n", (unsigned)(sys_timer_ms() - ft0));
+	    }
 	}
+#endif
 
 #ifndef SNDSERV
 	// Sound mixing for the buffer is snychronous.
@@ -469,13 +466,7 @@ void D_PageTicker (void)
 //
 void D_PageDrawer (void)
 {
-    patch_t *p;
-    printf("D_PageDrawer: load %s\n", pagename);
-    p = W_CacheLumpName(pagename, PU_CACHE);
-    printf("D_PageDrawer: patch %p w=%i h=%i left=%i top=%i\n", p,
-           SHORT(p->width), SHORT(p->height), SHORT(p->leftoffset), SHORT(p->topoffset));
-    V_DrawPatch (0,0, 0, p);
-    printf("D_PageDrawer: drawn\n");
+    V_DrawPatch (0,0, 0, W_CacheLumpName(pagename, PU_CACHE));
 }
 
 

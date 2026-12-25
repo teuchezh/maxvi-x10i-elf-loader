@@ -49,16 +49,11 @@ static uint16_t pal565[256];
 
 void app_pal_update(uint8_t *pal, void *dest, const uint8_t *gamma)
 {
-    static int first = 1;
     int i;
 
     (void)dest;
     if (pal == 0) {
         return;
-    }
-    if (first) {
-        x10i_log("doom: app_pal_update first\n");
-        first = 0;
     }
     for (i = 0; i < 256; i++) {
         unsigned r = pal[i * 3 + 0];
@@ -120,14 +115,8 @@ static void build_ymap(void)
 void app_scr_update(uint8_t *src, void *dest)
 {
     static int maps_ready;
-    static int first_call = 1;
     uint16_t *dst = (uint16_t *)dest;
     int dx, dy;
-
-    if (first_call) {
-        x10i_log("doom: app_scr_update first frame\n");
-        first_call = 0;
-    }
 
     if (!maps_ready) {
         build_ymap();

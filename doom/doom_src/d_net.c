@@ -716,19 +716,13 @@ void TryRunTics (void)
     }// demoplayback
 	
     // wait for new tics if needed
-    printf ("TR: low=%i gam=%i counts=%i time=%i\n", lowtic, gametic, counts, I_GetTime());
     while (lowtic < gametic/ticdup + counts)	
     {
-	static int dbg_n;
 #ifdef EMBEDDED
-	/* The X10i port derives api->millis from delay_ms(), so idle here
-	 * until the next tic is due instead of spinning forever. */
+	/* The X10i port has no timer interrupt; idle briefly so the GPT4
+	 * clock (api->millis) advances while waiting for the next tic. */
 	sys_wait_ms(1);
 #endif
-	if (dbg_n < 3 || (dbg_n % 500) == 0) {
-	    printf ("TR wait %i time=%i low=%i gam=%i\n", dbg_n, I_GetTime(), lowtic, gametic);
-	}
-	dbg_n++;
 	NetUpdate ();   
 	lowtic = MAXINT;
 	
