@@ -977,14 +977,14 @@ static uint16_t *p_lcd_framebuffer(void *u)
  * upright with the software rotator), scales 200 -> 240 rows, converts
  * palette indices to RGB565 and flushes the LCD. */
 static uint16_t g_show_pal[256];
-static uint8_t g_show_ymap[240];
-static uint8_t g_show_ready;
+static uint8_t g_show_line[320];
 
 static void p_lcd_show_indexed(void *u, const uint8_t *src, const uint16_t *pal,
                                int32_t src_w, int32_t src_h)
 {
     uint16_t *fb = lcd_x10i_fb();
-    int dx, dy, i;
+    int sy, dx, dy, i, ix0, ix1;
+    const uint16_t *p = g_show_pal;
 
     (void)u;
     if (src == 0 || pal == 0 || fb == 0 || src_w != 320 || src_h != 200) {
@@ -993,20 +993,47 @@ static void p_lcd_show_indexed(void *u, const uint8_t *src, const uint16_t *pal,
     for (i = 0; i < 256; i++) {
         g_show_pal[i] = pal[i];
     }
-    if (!g_show_ready) {
-        for (i = 0; i < 240; i++) {
-            g_show_ymap[i] = (uint8_t)(((uint32_t)i * 200u) / 240u);
+    /* Orientation: dest column dx = 239 - ix, source row sy = ix*200/240
+     * (90 degrees clockwise, the orientation verified upright on the phone).
+     * Process one source row at a time: read 320 bytes sequentially (32-bit
+     * copies) into an SRAM line buffer, then scatter the 1-2 destination
+     * columns that this source row contributes. */
+    for (sy = 0; sy < 200; sy++) {
+        const uint32_t *sw = (const uint32_t *)(src + sy * 320);
+        uint32_t *lw = (uint32_t *)g_show_line;
+
+        for (i = 0; i < 80; i++) {
+            lw[i] = sw[i];
         }
-        g_show_ready = 1;
-    }
-    for (dy = 0; dy < 320; dy++) {
-        const uint8_t *col = src + dy;
-        uint16_t *row = fb + dy * 240;
+        ix0 = (sy * 6 + 4) / 5;              /* first ix with ymap[ix] == sy */
+        ix1 = ((sy + 1) * 6 + 4) / 5 - 1;    /* last  ix with ymap[ix] == sy */
+        if (ix0 > 239) {
+            ix0 = 239;
+        }
+        if (ix1 > 239) {
+            ix1 = 239;
+        }
+        if (ix0 > ix1) {
+            continue;
+        }
+        dx = 239 - ix0;
+        if (ix0 == ix1) {
+            uint16_t *row = fb + dx;
 
-        for (dx = 0; dx < 240; dx++) {
-            int sy = g_show_ymap[239 - dx];
+            for (dy = 0; dy < 320; dy++, row += 240) {
+                *row = p[g_show_line[dy]];
+            }
+        } else {
+            int dx2 = 239 - ix1;
+            uint16_t *r1 = fb + dx;
+            uint16_t *r2 = fb + dx2;
 
-            row[dx] = g_show_pal[col[sy * 320]];
+            for (dy = 0; dy < 320; dy++, r1 += 240, r2 += 240) {
+                uint16_t v = p[g_show_line[dy]];
+
+                *r1 = v;
+                *r2 = v;
+            }
         }
     }
     lcd_x10i_flush_all();
@@ -1055,18 +1082,6 @@ void stage2_main(void)
     out_str("\r\n");
     keypad_init();
     out_str("[stage2] keypad ready (20 keys)\r\n");
-    {
-        volatile uint32_t n = 200000u;
-        uint32_t a = 0, t0, t1;
-
-        t0 = GPT4_DAT;
-        __asm__ volatile("1: add %0, #1\n\tsub %1, #1\n\tbne 1b"
-                         : "+l"(a), "+l"(n));
-        t1 = GPT4_DAT;
-        out_str("[stage2] clk: 200k iter (add/subs/bne), GPT ticks=");
-        out_dec(t1 - t0);
-        out_str("\r\n");
-    }
 
     cfg.load_base = APP_LOAD_BASE;
     cfg.load_size = APP_LOAD_SIZE;

@@ -266,7 +266,7 @@ default_t	defaults[] =
 #endif
 
     {"screenblocks",&screenblocks, 6},
-    {"detaillevel",&detailLevel, 0},
+    {"detaillevel",&detailLevel, 1},
 
     {"snd_channels",&numChannels, 3},
 
