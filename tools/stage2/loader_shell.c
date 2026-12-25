@@ -267,7 +267,7 @@ static void enable_psram(void)
 }
 
 /* ---- platform hooks: real ST7789V display (framebuffer in PSRAM) ------- */
-static volatile uint32_t g_pixels, g_fills, g_ticks;
+static volatile uint32_t g_pixels, g_fills;
 
 static int32_t p_lcd_width(void *u)  { (void)u; return 240; }
 static int32_t p_lcd_height(void *u) { (void)u; return 320; }
@@ -336,7 +336,42 @@ static int32_t p_key_poll(void *u)
     return MV_KEY_NONE;
 }
 
-static uint32_t p_millis(void *u)  { (void)u; return g_ticks; }
+/* ---- real monotonic millisecond clock: MT6261 GPT4 (26 MHz) -------------
+ * Sequence from ALTROM gpt.c (verified timer block at 0xA00C0000): open the
+ * GPT clock gate (PDN_CON2 bit 2) and start GPT4 free-running.  Used by
+ * api->millis()/delay_ms() so Doom's I_GetTime() runs on real time. */
+#define GPT4_CON    (*(volatile uint32_t *)0xA00C0028u)
+#define GPT4_DAT    (*(volatile uint32_t *)0xA00C002Cu)
+#define GPT_PDN_CLR (*(volatile uint32_t *)0xA0010328u)
+
+static uint32_t gpt_last, gpt_rem, gpt_ms;
+
+static void gpt_init(void)
+{
+    GPT_PDN_CLR = 1u << 2;
+    if ((GPT4_CON & 2u) == 0u) {          /* lock bit: already running */
+        GPT4_CON |= 1u;                   /* enable */
+    }
+    gpt_last = GPT4_DAT;
+    gpt_rem = 0;
+    gpt_ms = 0;
+}
+
+static uint32_t gpt_millis(void)
+{
+    uint32_t now = GPT4_DAT;
+    uint32_t dt = now - gpt_last;
+    uint32_t add;
+
+    gpt_last = now;
+    gpt_rem += dt;
+    add = gpt_rem / 26000u;
+    gpt_rem -= add * 26000u;
+    gpt_ms += add;
+    return gpt_ms;
+}
+
+static uint32_t p_millis(void *u)  { (void)u; return gpt_millis(); }
 
 /* ====================================================================== */
 /* SD launcher: browse folders and *.ELF on microSD.  UP/DOWN select,     */
@@ -829,11 +864,15 @@ static void sd_launcher(const mv_exec_config_t *cfg)
 
 static void p_delay_ms(void *u, uint32_t ms)
 {
-    volatile uint32_t i;
+    uint32_t t0, n;
 
     (void)u;
-    g_ticks += ms;
-    for (i = 0; i < ms * 2000u; i++) {
+    if (ms == 0u) {
+        return;
+    }
+    t0 = GPT4_DAT;
+    n = ms * 26000u;
+    while ((GPT4_DAT - t0) < n) {
     }
 }
 
@@ -841,6 +880,21 @@ static void p_delay_ms(void *u, uint32_t ms)
  * One open read-only file at a time (enough for config/WAD streaming and
  * for any single-file app).  Handles are 1 (open) or -1; g_app_file and
  * g_app_file_open are declared with the launcher above. */
+static uint32_t g_io_calls, g_io_bytes, g_io_seeks, g_io_t0;
+
+static void io_log(void)
+{
+    out_str("[io] reads=");
+    out_dec(g_io_calls);
+    out_str(" bytes=");
+    out_dec(g_io_bytes);
+    out_str(" seeks=");
+    out_dec(g_io_seeks);
+    out_str(" ms=");
+    out_dec(gpt_millis() - g_io_t0);
+    out_str("\r\n");
+}
+
 static int32_t p_file_open(void *u, const char *p, uint32_t flags)
 {
     int r;
@@ -855,6 +909,11 @@ static int32_t p_file_open(void *u, const char *p, uint32_t flags)
         return -1;
     }
     g_app_file_open = 1;
+    g_io_calls = 0;
+    g_io_bytes = 0;
+    g_io_seeks = 0;
+    g_io_t0 = gpt_millis();
+    out_str("[io] opened\r\n");
     return 1;
 }
 
@@ -867,7 +926,15 @@ static int32_t p_file_read(void *u, int32_t fd, void *buf, uint32_t len)
         return -1;
     }
     r = fat_read(&g_app_file, buf, len);
-    return (r < 0) ? -1 : r;
+    if (r < 0) {
+        return -1;
+    }
+    g_io_calls++;
+    g_io_bytes += (uint32_t)r;
+    if ((g_io_calls & 63u) == 0u) {
+        io_log();
+    }
+    return r;
 }
 
 static int32_t p_file_write(void *u, int32_t fd, const void *buf, uint32_t len)
@@ -897,6 +964,10 @@ static int32_t p_file_seek(void *u, int32_t fd, int32_t off, uint32_t whence)
     if (fat_seek(&g_app_file, (uint32_t)pos) != FAT_OK) {
         return -1;
     }
+    g_io_seeks++;
+    if ((g_io_seeks & 255u) == 0u) {
+        io_log();
+    }
     return pos;
 }
 
@@ -908,6 +979,7 @@ static int32_t p_file_close(void *u, int32_t fd)
     }
     g_app_file_open = 0;
     g_app_file.valid = 0;
+    io_log();
     return 0;
 }
 
@@ -955,6 +1027,7 @@ void stage2_main(void)
     out_str("[stage2] PLL+PSRAM ...\r\n");
     set_plls();
     enable_psram();
+    gpt_init();
     out_str("[stage2] PSRAM ready, remap=");
     out_hex(r32(EMI_CTRL_REMAP));
     out_str(" flash@0x10000000=");
