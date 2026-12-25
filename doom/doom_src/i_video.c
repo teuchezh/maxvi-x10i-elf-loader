@@ -64,8 +64,10 @@ int XShmGetEventBase( Display* dpy ); // problems with g++?
 int screenheight = 200, patch_yadd = 0;
 #ifdef EMBEDDED
 #include "syscode.h"
-extern void (*app_pal_update)(uint8_t *pal, void *dest, const uint8_t *gamma);
-extern void (*app_scr_update)(uint8_t *src, void *dest);
+/* MAXVI X10i port defines these as ordinary functions (not function
+ * pointers like fpdoom's scr_update.c), so declare real prototypes. */
+extern void app_pal_update(uint8_t *pal, void *dest, const uint8_t *gamma);
+extern void app_scr_update(uint8_t *src, void *dest);
 extern uint16_t *framebuf;
 #else
 Display*	X_display=0;
