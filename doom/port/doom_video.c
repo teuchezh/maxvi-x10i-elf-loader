@@ -115,6 +115,9 @@ static void build_ymap(void)
 void app_scr_update(uint8_t *src, void *dest)
 {
     static int maps_ready;
+    static uint32_t conv_total, flush_total;
+    static unsigned frames;
+    uint32_t t0, t1;
     uint16_t *dst = (uint16_t *)dest;
     int dx, dy;
 
@@ -125,6 +128,8 @@ void app_scr_update(uint8_t *src, void *dest)
     if (src == 0 || dst == 0) {
         return;
     }
+
+    t0 = sys_timer_ms();
 
 #if DOOM_ROTATE
     for (dy = 0; dy < DST_H; dy++) {
@@ -152,8 +157,21 @@ void app_scr_update(uint8_t *src, void *dest)
     }
 #endif
 
+    t1 = sys_timer_ms();
     if (x10i_api != 0 && x10i_api->lcd_flush != 0) {
         x10i_api->lcd_flush(x10i_api);
+    }
+    if (frames < 10u) {
+        conv_total += t1 - t0;
+        flush_total += sys_timer_ms() - t1;
+        frames++;
+        if (frames == 10u) {
+            char line[96];
+
+            snprintf(line, sizeof(line), "doom: 10 frames conv=%u ms flush=%u ms\n",
+                     (unsigned)conv_total, (unsigned)flush_total);
+            x10i_log(line);
+        }
     }
 }
 
