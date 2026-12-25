@@ -437,3 +437,27 @@ python tools\ram_boot.py COM16 --stub tools\stubs\usb_loader_hi.bin --stage2 too
 
 - **Зелёная (вызов) = `MEM5[2]`** (подтверждено на реальном экране: `keydisp` показал `M5.2?`, после чего подпись заменена на `GREEN`).
 - **Красная (сброс) не появляется ни в одном бите `MEM1..MEM5`** и не меняет регистры `0xA00D0018`, `0x1C`, `0x20`, `0x24`, `0x28` (за ними `keydisp` тоже следил). Вывод: она не в матрице сканирования keypad, а на отдельной линии (power/end key — обычно GPIO/EINT или PMU). Не критично: остальные 20 клавиш (все цифры, `*`, `#`, 4 стрелки, OK, 2 софт-клавиши, зелёная) опознаются надёжно. Поиск красной — отдельная задача (опрос GPIO-входов или обработчик power key в ROM).
+
+---
+
+## Драйвер sd_x10i + FAT (25.12.2026)
+
+После успешного `sdtest.bin` (CMD17 сектора 0 читается; карта пользователя — SDSC, MBR, раздел 0 FAT32 LBA=238) низкоуровневый код вынесен в переиспользуемый read-only драйвер, поверх него написан FAT16/32 и отдельный тест `sdlist.bin`. Подробности, API, раскладка буферов и ограничения — в [`docs/sd-fat.md`](../sd-fat.md).
+
+| Файл | Назначение |
+|---|---|
+| `tools/stage2/sd_x10i.h`, `tools/stage2/sd_x10i.c` | драйвер MSDC0/SD1 `0xA0130000` (тот же bring-up, что в `sdtest.c`): `sd_init()`, `sd_read_sector(lba, buf)`, `sd_is_sdhc()`, `sd_last_error()`; SDSC (`lba<<9`) и SDHC/SDXC (CCS); только команды чтения (CMD0/8/55/41/2/3/7/16/17) |
+| `tools/stage2/fat_ro.h`, `tools/stage2/fat_ro.c` | read-only FAT16/FAT32: `fat_mount()`, `fat_list_dir()`, `fat_open()`, `fat_read()`, `fat_seek()`, `fat_volume()`, `fat_last_detail()`; MBR (0x04/0x06/0x0E/0x0B/0x0C) и superfloppy, цепочки кластеров, 8.3 + NT-флаги регистра, без LFN/FAT12/записи |
+| `tools/stubs_src/sdlist.c`, `tools/build_sdlist.py`, `tools/stubs/sdlist.bin` | stage2-тест: PLL+PSRAM → `fat_mount()` → геометрия → список корня → чтение файла (hex+текст) → список первого подкаталога → `SD+FAT OK` → сброс; образ 9879 байт (`0x2697`), `_ebss=0x70008F0C` |
+| `tools/test_fat_smoke.py` | хост-проверка `fat_ro.c` под Unicorn на синтетических FAT16/FAT32 (без телефона) |
+
+Раскладка буферов (PSRAM, `#define SD_BUF_BASE 0x00010000u`, переопределяется): `+0x000` bounce-буфер драйвера, `+0x200` кэш сектора FAT, `+0x400` буфер листинга каталога, `+0x600` scratch поиска/чтения (всего 2 КиБ). В `loader_shell` этот диапазон пересекается с буфером ELF (`0x00010000..`), поэтому при интеграции `SD_BUF_BASE` надо перенести (например, в `0x00000000..0x0000FFFF`) или монтировать карту до приёма ELF.
+
+Запуск на телефоне (карта вставлена; в отличие от `sdtest`, здесь включается PSRAM — `hw_set_plls(); hw_enable_psram();` до `sd_init()`, буферы в PSRAM):
+
+```powershell
+python tools\build_sdlist.py
+python tools\ram_boot.py COM16 --stub tools\stubs\usb_loader_hi.bin --stage2 tools\stubs\sdlist.bin --stage2-timeout 40
+```
+
+В выводе: `[sdlist] vol: type=FAT32 part_lba=238 ... fat_lba=764 ... root_clus=2 ... data_lba=8430 ...` (для карты пользователя), строки корня `[sdlist]  NAME.EXT  attr=0x20 clus=.. size=..` / `<DIR>`, hex и текст первых 64 байт выбранного файла (`TEST.TXT` → первый `*.TXT` → первый `*.ELF` → первый обычный файл), строки первого подкаталога (если есть), `[sdlist] SD+FAT OK`. При сбое — `[sdlist] FAIL rc=-N (...)`; для `rc=-3` в скобках `sd_err=-K` (3 — CMD0, 4 — ACMD41/нет карты, 9..13 — CMD17/FIFO/DAT). Если `sdtest` работает, а `sdlist` даёт `sd_err=-3/-4`, первым делом проверить влияние `hw_enable_psram()` (лог в выводе, `SD attempt 1..3 failed`).
