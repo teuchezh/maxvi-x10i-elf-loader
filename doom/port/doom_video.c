@@ -114,8 +114,14 @@ static void build_ymap(void)
 void app_scr_update(uint8_t *src, void *dest)
 {
     static int maps_ready;
+    static int first_call = 1;
     uint16_t *dst = (uint16_t *)dest;
     int dx, dy;
+
+    if (first_call) {
+        x10i_log("doom: app_scr_update first frame\n");
+        first_call = 0;
+    }
 
     if (!maps_ready) {
         build_ymap();
@@ -159,6 +165,7 @@ void app_scr_update(uint8_t *src, void *dest)
 /* Called once from I_InitGraphics(): start from a clean black panel. */
 void sys_start(void)
 {
+    x10i_log("doom: sys_start\n");
     if (framebuf != 0) {
         memset(framebuf, 0, (size_t)DST_W * DST_H * 2u);
     }

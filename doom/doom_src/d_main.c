@@ -366,6 +366,7 @@ extern  boolean         demorecording;
 
 void D_DoomLoop (void)
 {
+    static int dbg_loop;
     if (demorecording)
 	G_BeginRecording ();
 		
@@ -377,7 +378,9 @@ void D_DoomLoop (void)
 	debugfile = fopen (filename,"w");
     }
 	
+    printf ("D_DoomLoop: init graphics\n");
     I_InitGraphics ();
+    printf ("D_DoomLoop: graphics ok\n");
 
     while (1)
     {
@@ -401,11 +404,18 @@ void D_DoomLoop (void)
 	{
 	    TryRunTics (); // will run at least one tic
 	}
+	if (dbg_loop < 3) {
+	    printf ("D_DoomLoop: tryruntics done %i (gametic=%i state=%i)\n", dbg_loop, gametic, gamestate);
+	}
 		
 	S_UpdateSounds (players[consoleplayer].mo);// move positional sounds
 
 	// Update display, next frame, with current state.
 	D_Display ();
+	if (dbg_loop < 3) {
+	    printf ("D_DoomLoop: display done %i\n", dbg_loop);
+	    dbg_loop++;
+	}
 
 #ifndef SNDSERV
 	// Sound mixing for the buffer is snychronous.
