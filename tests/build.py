@@ -98,6 +98,8 @@ APPS = {
     "exit_thumb":  dict(source="exit_app.c", mode="thumb"),
     "raw_arm":     dict(source="raw_entry.c", mode="arm", entry="raw_entry", crt0=False),
     "raw_thumb":   dict(source="raw_entry.c", mode="thumb", entry="raw_entry", crt0=False),
+    "keys_arm":    dict(source="keys.c", mode="arm"),
+    "paint_arm":   dict(source="paint.c", mode="arm"),
 }
 
 

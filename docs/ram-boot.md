@@ -172,3 +172,21 @@ chip id, `write16`/`write32`, `send_da` с контрольной суммой, 
 
 Итог: полный цикл «меню на телефоне → выбор ELF стрелками/OK → запуск с microSD → возврат в меню»
 работает. Для красивого имени файл на карте надо называть коротко по 8.3 (`HELLO.ELF`, `DEMO.ELF`).
+
+### ABI v1.1: `lcd_flush` + демо-приложения `KEYS.ELF` / `PAINT.ELF` (25.12.2026)
+
+- `MV_ABI_VERSION = 0x00010001`, `sizeof(mv_api_t) = 84`: в конец таблицы добавлен
+  `void (*lcd_flush)(mv_api_t *api)` (offset 80). `lcd_fill_rect`/`lcd_draw_text` рисуют
+  в буфер кадра, `lcd_flush` выталкивает кадр на ST7789V (`lcd_x10i_flush_all()`).
+  Платформенный хук `lcd_flush` необязателен (NULL = no-op).
+- `loader_shell.bin` (17 324 б, `_ebss=0x7000ACD4`, стек stage2 796 б) пересобран с
+  поддержкой нового хука и укороченными лог-строками (влез в бюджет стека ≥768 б).
+- `sdk/examples/keys.c` -> `build/phone/keys.elf` (2480 б): на экране имя нажатой клавиши,
+  её код, счётчик и история из 5 клавиш; `LSOFT` — выход; в USB-лог `[keys] <ИМЯ>`.
+- `sdk/examples/paint.c` -> `build/phone/paint.elf` (1740 б): стрелки двигают кисть 5x5,
+  `OK`/цифры 1..7 — цвет, `LSOFT` — очистка, `RSOFT` — выход; в лог `[paint] exit`.
+- Сборка демо: `python tools\build_demo_apps.py`. На карту кладутся как `KEYS.ELF` и
+  `PAINT.ELF` (короткие имена 8.3).
+- Тесты Unicorn: 18 passed (добавлены `keys_arm`, `paint_arm`, проверка `lcd_flush` и
+  `flush_count` в эмуляторе). Документация: `docs/sdk-apps.md`, обновлён `README.md`.
+- На реальном телефоне `KEYS.ELF`/`PAINT.ELF` ещё не запускались — ждём проверки пользователя.

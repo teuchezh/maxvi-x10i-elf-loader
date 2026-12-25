@@ -242,6 +242,14 @@ static void api_lcd_draw_text(mv_api_t *api, int32_t x, int32_t y,
     }
 }
 
+static void api_lcd_flush(mv_api_t *api)
+{
+    (void)api;
+    if (g_mv.active && g_mv.plat != 0 && g_mv.plat->lcd_flush != 0) {
+        g_mv.plat->lcd_flush(g_mv.plat->user);
+    }
+}
+
 static int32_t api_key_poll(mv_api_t *api)
 {
     (void)api;
@@ -344,6 +352,7 @@ static void fill_api(mv_api_t *api)
     api->delay_ms       = api_delay_ms;
     api->app_exit       = api_app_exit;
     api->debug_write    = api_debug_write;
+    api->lcd_flush      = api_lcd_flush;
 }
 
 /* ------------------------------------------------------------------ */

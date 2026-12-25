@@ -5,11 +5,13 @@ ARM-приложения (ELF32, ARMv5) на кнопочном телефоне
 MT6261D, ARM7EJ-S, 4 МиБ флеш, 4 МиБ PSRAM) с сохранением штатной прошивки,
 звонков и SMS.
 
-> Статус: **доказано на реальном телефоне** — наш ELF-загрузчик исполняется
-> из on-chip SRAM, загружает и запускает ELF-приложение, предоставляет ему
-> ABI (память, файлы, дисплей/текст, клавиатура, таймеры, выход) и
-> возвращает управление. Платформа пока демонстрационная (без реального
-> LCD/клавиатуры/SD); интеграция в штатную ОС — следующий большой этап.
+> Статус: **работает на реальном телефоне** — загрузчик исполняется из
+> on-chip SRAM, поднимает PLL/PSRAM (4 МиБ), реальный LCD ST7789V и
+> клавиатуру, читает microSD (FAT32 read-only), показывает экранное меню
+> `*.ELF` и запускает выбранное приложение через `mv_loader_exec`;
+> приложение рисует в реальный экран, читает клавиатуру и возвращает
+> управление в меню. Флеш-память не изменяется; интеграция в штатную ОС —
+> следующий большой этап.
 
 ## Что уже работает (проверено на телефоне)
 
@@ -21,7 +23,11 @@ MT6261D, ARM7EJ-S, 4 МиБ флеш, 4 МиБ PSRAM) с сохранением 
 | Доказательство исполнения | `tools/stubs/reset_probe.bin` | заглушка сделала мягкий сброс → телефон загрузился в штатную прошивку |
 | Вывод из RAM через BootROM | `usb_loader_fernly.bin` + `--stage2` | `Fernvale bootloader … >`, вторая ступень в `0x70006000` |
 | **ELF-загрузчик на телефоне** | `build/phone/stage2_app.bin` | `mv_loader_exec rc = 42`, `Hello X10i ELF!`, все сервисы ABI отработали, телефон сам перезагрузился |
-| Тесты загрузчика на ПК | `pytest` (Unicorn ARM926) | 16 тестов: ARM/Thumb, ABI, heap, файлы, gfx, 30+ битых ELF, конфигурации |
+| **PSRAM + реальный LCD + клавиатура** | `build/phone/loader_shell.bin` | 4 МиБ PSRAM, ST7789V 240×320 (4-wire, pins 45..49), 20 клавиш (`MEM1..5`, карта подтверждена на экране), меню/подсветка/сброс кадра |
+| **microSD + FAT read-only** | `tools/stubs/sdlist.bin`, `loader_shell.bin` | SDSC/SDHC (CMD0/8/41/2/3/7/16/17), MBR + FAT16/32, чтение каталогов/файлов, список `*.ELF` в корне; `SD+FAT OK` на карте 4 ГБ |
+| **SD-лаунчер ELF** | `loader_shell.bin` + `HELLO.ELF` на карте | меню на экране → выбор стрелками/OK → запуск ELF с microSD (`rc = 42`, `Hello X10i ELF!`) → возврат в меню; LSOFT переключает в USB-режим |
+| **Демо-приложения SDK** | `build/phone/keys.elf`, `paint.elf` | интерактивный тест клавиатуры (`KEYS.ELF`) и рисование (`PAINT.ELF`); ABI v1.1 с `lcd_flush()` |
+| Тесты загрузчика на ПК | `pytest` (Unicorn ARM926) | 18 тестов: ARM/Thumb, ABI, heap, файлы, gfx + `lcd_flush`, демо-приложения, 30+ битых ELF, конфигурации |
 | Реверс прошивки | `docs/reverse/`, `tools/reverse/` | карта прошивки, калибровка адресов ALICE, разбор MRE/VXP, кандидаты API |
 
 ## Запуск на телефоне
@@ -56,13 +62,25 @@ Hello X10i ELF!
 
 ```powershell
 $env:ARM_GCC = "путь\к\arm-none-eabi-gcc.exe"   # или добавить в PATH
-python -m pytest -q                                # 16 тестов, Unicorn ARM926
+python -m pytest -q                                # 18 тестов, Unicorn ARM926
 python tools\ram_boot.py --selftest                # протокол BootROM без телефона
 ```
 
 `tests/build.py` собирает `build/tests/loader_emu.elf` и приложения SDK
-(`hello_arm/thumb`, `exit_arm/thumb`, `raw_arm/thumb`); `tests/emu.py`
-загружает их в Unicorn и вызывает функции загрузчика.
+(`hello_arm/thumb`, `exit_arm/thumb`, `raw_arm/thumb`, `keys_arm`, `paint_arm`);
+`tests/emu.py` загружает их в Unicorn и вызывает функции загрузчика.
+
+## Лаунчер на телефоне
+
+```powershell
+python tools\build_phone_stage2.py      # loader_shell.bin + hello_app.elf
+python tools\build_demo_apps.py         # keys.elf + paint.elf
+# скопировать на microSD в корень: hello_app.elf -> HELLO.ELF, keys.elf -> KEYS.ELF, paint.elf -> PAINT.ELF
+python tools\ram_boot.py COM16 --stub tools\stubs\usb_loader_hi.bin --stage2 build\phone\loader_shell.bin --stage2-timeout 60
+```
+
+Управление в меню: `UP/DOWN` — выбор, `OK` — запуск, `LSOFT` — переход в
+USB-режим (загрузка ELF с ПК). Демо-приложения и ABI v1.1 — `docs/sdk-apps.md`.
 
 ## Структура репозитория
 
@@ -104,12 +122,9 @@ BSD-2-Clause; `third_party/mtk_fw_tools` — GPL-3.0 (в загрузчик не
 
 ## Что дальше
 
-1. **Stage2 с загрузкой ELF по USB** (без пересборки stage2 под каждое
-   приложение): принять ELF через `usb_uart_read` в буфер и запустить.
-2. **Проверить PSRAM** (4 МиБ) для больших приложений/буферов.
-3. **Реальная платформа**: экран (ST7789V, инициализация найдена в ROM
-   `0x1002E888`; нужен фреймбуфер и рисование), клавиатура, SD/FAT —
-   динамический реверс с использованием RAM-кода.
+1. **Демо-приложения SDK** — `KEYS.ELF` и `PAINT.ELF` (готовы, ждут проверки на телефоне).
+2. **Лаунчер**: просмотр подпапок, прокрутка длинных списков, разбор LFN.
+3. **Красная клавиша** (отдельная линия питания/сброса, не в матрице keypad).
 4. **Интеграция в штатную ОС**: таблица меню/точек входа (динамический поиск
    в RAM или расшифровка CATD), запуск загрузчика из файлового менеджера,
    возврат в меню без перезагрузки.

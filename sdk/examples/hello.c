@@ -22,7 +22,7 @@ enum {
     R_MAGIC = 0, R_ABI_VERSION, R_STRUCT_SIZE, R_CTX_VERSION, R_IMAGE_BASE, R_IMAGE_SIZE,
     R_DATA_OK, R_BSS_NONZERO, R_HEAP_ALIGNED, R_HEAP_DISTINCT, R_HEAP_REUSE,
     R_FILE_OPEN, R_FILE_READ_OK, R_FILE_SEEK_OK, R_FILE_CLOSE, R_LCD_W, R_LCD_H,
-    R_RECT_OK, R_KEY_POLL, R_KEY_WAIT, R_DELAY_MS, R_EXIT_CODE
+    R_RECT_OK, R_KEY_POLL, R_KEY_WAIT, R_DELAY_MS, R_EXIT_CODE, R_LCD_FLUSH
 };
 
 static int data_ok(void)
@@ -129,6 +129,8 @@ int32_t app_main(mv_app_ctx_t *ctx)
     test_heap_external(api);
     test_files(api);
     test_display(api);
+    app_results[R_LCD_FLUSH] = (api->lcd_flush != 0) ? 1u : 0u;
+    api->lcd_flush(api);
 
     t0 = api->millis(api);
     app_results[R_KEY_WAIT] = (uint32_t)api->key_wait(api, 3);

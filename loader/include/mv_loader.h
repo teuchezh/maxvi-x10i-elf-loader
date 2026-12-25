@@ -103,6 +103,7 @@ typedef struct mv_platform {
 
     void     (*debug_write)(void *user, const char *text, uint32_t len);
     void     (*icache_invalidate)(void *user);   /* optional               */
+    void     (*lcd_flush)(void *user);           /* optional (v1.1)        */
 } mv_platform_t;
 
 /*

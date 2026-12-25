@@ -93,6 +93,8 @@ def test_run_hello_arm(images, e):
     assert r[R_KEY_WAIT] == 0          # no key -> timeout returns MV_KEY_NONE
     assert r[R_DELAY_MS] == 3 + 5      # key_wait(3 ms) + delay_ms(5)
     assert r[R_EXIT_CODE] == 42
+    assert r[22] == 1                  # lcd_flush present and callable
+    assert st["flush_count"] == 1
     assert r[23] == 1                  # 400-byte alloc after free/coalesce
     assert st["debug"] == "Hello X10i ELF!"
     assert st["trace_count"] > 20
@@ -110,6 +112,29 @@ def test_run_hello_thumb(images, e):
     assert r[R_DELAY_MS] == 8
     assert r[R_EXIT_CODE] == 43
     assert e.emu_state()["debug"] == "Hello X10i ELF!"
+
+
+def test_keys_demo_draws_and_exits_on_lsoft(images, e):
+    data = img(images, "keys_arm")
+    rc = e.run(data, key_next=0x106)          # LSOFT
+    assert rc == 0
+    st = e.emu_state()
+    assert st["debug"] == "[keys] exit\r\n"
+    assert st["flush_count"] == 1             # initial screen flushed before key_wait
+    # header bar is blue (0x001F) at the top-left pixel
+    assert e.fb_pixel(st["fb"], 0, 0) == 0x001F
+
+
+def test_paint_demo_draws_and_exits_on_rsoft(images, e):
+    data = img(images, "paint_arm")
+    rc = e.run(data, key_next=0x107)          # RSOFT
+    assert rc == 0
+    st = e.emu_state()
+    assert st["debug"] == "[paint] exit\r\n"
+    assert st["flush_count"] == 1
+    # initial brush dot at (120,160) is white
+    assert e.fb_pixel(st["fb"], 120, 160) == 0xFFFF
+    assert e.fb_pixel(st["fb"], 120, 80) == 0x0000
 
 
 def test_run_app_at_other_base(images, e):
@@ -190,7 +215,7 @@ def test_raw_entry_return_value(images, e, name):
     rc = e.run(data)
     assert rc == 7
     r = app_results(e, data, "raw_entry_marker", 4)
-    assert r[0] == 0x3141564D and r[1] == 0x00010000 and r[2] == 0x600D0001 and r[3] == 0
+    assert r[0] == 0x3141564D and r[1] == 0x00010001 and r[2] == 0x600D0001 and r[3] == 0
     # only the icache sync happened: no API calls were made
     assert [t["op"] for t in e.emu_state()["trace"]] == [emu.OP_ICACHE]
 

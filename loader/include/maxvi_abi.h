@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 #define MV_ABI_MAGIC    0x3141564Du /* "MV41", little-endian */
-#define MV_ABI_VERSION  0x00010000u /* major 1, minor 0 */
+#define MV_ABI_VERSION  0x00010001u /* major 1, minor 1 (added lcd_flush) */
 
 #define MV_LCD_WIDTH    240
 #define MV_LCD_HEIGHT   320
@@ -112,11 +112,15 @@ struct mv_api {
     /* control: app_exit() does not return                                 */
     void     (*app_exit)(mv_api_t *api, int32_t code);             /* 72  */
     void     (*debug_write)(mv_api_t *api, const char *text, uint32_t len); /* 76 */
+
+    /* Push the drawn framebuffer to the physical display (v1.1). */
+    void     (*lcd_flush)(mv_api_t *api);                          /* 80  */
 };
 
-/* sizeof(mv_api_t) == 80 on the 32-bit target. */
+/* sizeof(mv_api_t) == 84 on the 32-bit target. */
 #define MV_API_APP_EXIT_OFFSET 72u
-#define MV_API_SIZE            80u
+#define MV_API_LCD_FLUSH_OFFSET 80u
+#define MV_API_SIZE            84u
 
 /* Context passed in r0 to the ELF entry point. */
 struct mv_app_ctx {

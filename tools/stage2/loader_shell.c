@@ -577,6 +577,12 @@ static void p_delay_ms(void *u, uint32_t ms)
 static const char fake_data[8] = { 'H', 'E', 'L', 'L', 'O', '-', 'F', 'S' };
 static uint32_t fake_pos;
 
+static void p_lcd_flush(void *u)
+{
+    (void)u;
+    lcd_x10i_flush_all();
+}
+
 static int streq(const char *a, const char *b)
 {
     while (*a != '\0' && *a == *b) {
@@ -656,7 +662,7 @@ static const mv_platform_t g_plat = {
     p_lcd_width, p_lcd_height, p_fill,
     p_key_poll, p_millis, p_delay_ms,
     p_file_open, p_file_read, p_file_write, p_file_seek, p_file_close,
-    p_debug_write, p_icache
+    p_debug_write, p_icache, p_lcd_flush
 };
 
 void stage2_main(void)
@@ -668,8 +674,8 @@ void stage2_main(void)
     uint32_t size;
     int32_t rc;
 
-    out_str("\r\n[stage2] MAXVI X10i ELF loader shell\r\n");
-    out_str("[stage2] set_plls + enable_psram ...\r\n");
+    out_str("\r\n[stage2] X10i ELF loader\r\n");
+    out_str("[stage2] PLL+PSRAM ...\r\n");
     set_plls();
     enable_psram();
     out_str("[stage2] PSRAM ready, remap=");
@@ -678,7 +684,7 @@ void stage2_main(void)
     out_hex(r32(0x10000000u));
     out_str("\r\n");
 
-    out_str("[stage2] LCD ST7789V init (4-wire, pins 45..49) ...\r\n");
+    out_str("[stage2] LCD init (pins 45..49) ...\r\n");
     lcd_x10i_init();
     /* Paint GRAM black before the backlight turns on: uninitialised ST7789
      * GRAM otherwise flashes as colour noise. */
@@ -690,7 +696,7 @@ void stage2_main(void)
     out_hex(LCD_X10I_FB_ADDR);
     out_str("\r\n");
     keypad_init();
-    out_str("[stage2] keypad ready (20 keys; red/end key not mapped yet)\r\n");
+    out_str("[stage2] keypad ready (20 keys)\r\n");
 
     cfg.load_base = APP_LOAD_BASE;
     cfg.load_size = APP_LOAD_SIZE;

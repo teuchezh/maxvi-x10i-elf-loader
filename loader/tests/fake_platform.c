@@ -33,7 +33,8 @@ enum {
     EMU_OP_FILE_SEEK = 7,
     EMU_OP_FILE_CLOSE = 8,
     EMU_OP_DEBUG     = 9,
-    EMU_OP_ICACHE    = 10
+    EMU_OP_ICACHE    = 10,
+    EMU_OP_LCD_FLUSH = 11
 };
 
 typedef struct emu_state {
@@ -212,6 +213,13 @@ static void fp_debug_write(void *user, const char *text, uint32_t len)
     g_emu.debug_buf[g_emu.debug_len] = '\0';
 }
 
+static void fp_lcd_flush(void *user)
+{
+    (void)user;
+    g_emu.reserved++;            /* exposed as emu_state()["flush_count"] */
+    trace(EMU_OP_LCD_FLUSH, 0, 0, 0, 0, 0);
+}
+
 static void fp_icache_invalidate(void *user)
 {
     (void)user;
@@ -232,7 +240,8 @@ static const mv_platform_t g_fake_platform = {
     fp_file_seek,
     fp_file_close,
     fp_debug_write,
-    fp_icache_invalidate
+    fp_icache_invalidate,
+    fp_lcd_flush
 };
 
 /* --- test entry points called from Python through Unicorn ------------- */

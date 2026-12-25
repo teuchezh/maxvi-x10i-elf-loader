@@ -52,7 +52,7 @@ G_EMU_SIZE = FB_OFF + FB_BYTES
 # trace op codes (keep in sync with loader/tests/fake_platform.c)
 OP_FILL_RECT, OP_KEY_POLL, OP_MILLIS, OP_DELAY = 1, 2, 3, 4
 OP_FILE_OPEN, OP_FILE_READ, OP_FILE_SEEK, OP_FILE_CLOSE = 5, 6, 7, 8
-OP_DEBUG, OP_ICACHE = 9, 10
+OP_DEBUG, OP_ICACHE, OP_LCD_FLUSH = 9, 10, 11
 
 
 class ElfImage:
@@ -186,7 +186,7 @@ class Emulator:
     # ------------------------------------------------------------------
     def emu_state(self):
         raw = bytes(self.uc.mem_read(self.sym["g_emu"], G_EMU_SIZE))
-        magic, lcd_w, lcd_h, key_next, millis_now, delay_total, trace_count, debug_len, _res = \
+        magic, lcd_w, lcd_h, key_next, millis_now, delay_total, trace_count, debug_len, flush_count = \
             struct.unpack_from("<IiiiIIIII", raw, 0)
         n = min(trace_count, TRACE_MAX)
         trace = []
@@ -195,7 +195,7 @@ class Emulator:
             trace.append(dict(op=op, a=a, b=b, c=c, d=d, e=e))
         return dict(magic=magic, lcd_w=lcd_w, lcd_h=lcd_h, key_next=key_next,
                     millis_now=millis_now, delay_total=delay_total,
-                    trace_count=trace_count, trace=trace,
+                    trace_count=trace_count, trace=trace, flush_count=flush_count,
                     debug=raw[DEBUG_OFF:DEBUG_OFF + debug_len].decode("latin1"),
                     fb=raw[FB_OFF:FB_OFF + FB_BYTES])
 
