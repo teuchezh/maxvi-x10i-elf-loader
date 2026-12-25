@@ -753,6 +753,7 @@ static void launcher_run_file(const mv_exec_config_t *cfg, const menu_item_t *it
             g_app_file_open = 0;
             rc = mv_loader_exec((const void *)ELF_BUF, sz, cfg, 0);
             g_app_file_open = 0;
+            lcd_x10i_set_madctl(0u);    /* apps may rotate the panel; restore menu */
             out_str("[stage2] mv_loader_exec rc = ");
             if (rc < 0) {
                 out_str("-");

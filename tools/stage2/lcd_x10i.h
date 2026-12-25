@@ -69,6 +69,7 @@
 
 /* Panel reset + hardware bring-up + ST7789V init table + Display ON. */
 void lcd_x10i_init(void);
+void lcd_x10i_set_madctl(uint8_t madctl);
 
 /*
  * Backlight through the PMU current sinks (ISINK).

@@ -16,7 +16,10 @@
 #include "doom_port.h"
 #include "syscode.h"
 #include "m_argv.h"
+#include "doomdef.h"
 #include "d_main.h"
+
+extern int screenheight;
 
 static char doom_name[] = "doom";
 static char *doom_argv[2] = { doom_name, 0 };
@@ -46,6 +49,7 @@ int32_t app_main(mv_app_ctx_t *ctx)
 
     myargc = 1;
     myargv = doom_argv;
+    screenheight = 240;                 /* native 320x240 frame; panel rotated */
 
     x10i_log("doom: MAXVI X10i port, D_DoomMain...\n");
     D_DoomMain();   /* never returns */

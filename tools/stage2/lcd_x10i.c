@@ -316,6 +316,12 @@ void lcd_x10i_backlight(int channel, int level)
 }
 
 /* ---- framebuffer --------------------------------------------------------- */
+void lcd_x10i_set_madctl(uint8_t madctl)
+{
+    lcd_cmd(0x36u);
+    lcd_dat(madctl);
+}
+
 uint16_t *lcd_x10i_fb(void)
 {
     return lcd_fb();

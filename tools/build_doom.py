@@ -70,7 +70,7 @@ PORT_SRCS = ["doom_main.c", "doom_sys.c", "doom_platform.c",
 
 COMMON = [
     "-march=armv5te", "-mfloat-abi=soft", "-mno-unaligned-access",
-    "-mthumb", "-Oz", "-ffreestanding", "-fno-builtin", "-fno-common",
+    "-marm", "-O2", "-ffreestanding", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fno-strict-aliasing", "-fsigned-char",
     # ARM EABI defaults to -fshort-enums, which makes the Doom `boolean`
     # enum 1 byte and turns sentinels like animdefs[]'s {-1} into 255

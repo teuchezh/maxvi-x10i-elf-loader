@@ -1,23 +1,16 @@
 /*
- * doom_video.c - Doom 320x200 palette screen -> 240x320 RGB565 LCD.
+ * doom_video.c - native 320x240 Doom screen -> RGB565 -> ST7789V (rotated).
  *
- * The fpdoom-patched engine calls:
- *   app_pal_update(palette, framebuf, gamma)  on I_SetPalette()
- *   app_scr_update(screens[0], framebuf)      on I_FinishUpdate()
- *   sys_start()                               once from I_InitGraphics()
+ * The engine is told screenheight = 240 (doomdef.h supports up to 240 via the
+ * fpdoom patch), so Doom itself renders a 320x240 palette-indexed frame.
+ * We convert it sequentially to RGB565 in the loader framebuffer (same
+ * 153600 bytes as the native 240x320 panel) and push it through the LCDIF
+ * with ST7789V MADCTL rotation (the panel is 240x320 portrait, the image is
+ * 320x240 landscape).  This avoids the slow per-pixel rotate/scale pass.
  *
- * palette is 256 RGB888 triples.  src is 320x200 palette indices, row
- * major (320 bytes per row).  dest is the loader framebuffer: 240x320
- * RGB565, row major, top-left origin.
- *
- * Orientation is compile-time configurable (see docs/doom.md):
- *   DOOM_ROTATE=1 (default)  90 degrees: source columns run down the
- *       display (1:1, 320 source px -> 320 screen rows) and source rows
- *       are scaled 200 -> 240 across (nearest neighbour, 6/5).
- *   DOOM_ROTATE=0            no rotation: 320 -> 240 across, 200 -> 320
- *       down.
- *   DOOM_FLIP_X / DOOM_FLIP_Y  1 mirrors along the display's horizontal /
- *       vertical axis (use after looking at the phone).
+ *   framebuffer: 0x003C0000, 320 pixels per row, 240 rows (153600 bytes)
+ *   screens:     0x00010000, 4 pages of 320x240 palette indices
+ *   zone:        0x00060000..0x001FFFFF
  *
  * License: MIT (doom/port).
  */
@@ -27,20 +20,19 @@
 #include "doom_port.h"
 #include "syscode.h"
 
-#ifndef DOOM_ROTATE
-#define DOOM_ROTATE 1
-#endif
-#ifndef DOOM_FLIP_X
-#define DOOM_FLIP_X 0
-#endif
-#ifndef DOOM_FLIP_Y
-#define DOOM_FLIP_Y 0
-#endif
-
 #define SRC_W 320
-#define SRC_H 200
-#define DST_W 240
-#define DST_H 320
+#define SRC_H 240
+#define NPIX  (SRC_W * SRC_H)
+
+/* LCDIF serial interface registers (same as loader lcd_x10i.c). */
+#define LCDIF_SCMD0 (*(volatile uint16_t *)0xA0450F80u)
+#define LCDIF_SDAT0 (*(volatile uint16_t *)0xA0450F90u)
+
+/* ST7789V MADCTL rotation for a 320x240 image on the 240x320 panel:
+ * 0x60 = MX|MV (90 degrees), 0xA0 = MY|MV (270 degrees). */
+#ifndef DOOM_MADCTL
+#define DOOM_MADCTL 0x60u
+#endif
 
 /* Referenced by the fpdoom-patched i_video.c. */
 uint16_t *framebuf;
@@ -71,96 +63,82 @@ void app_pal_update(uint8_t *pal, void *dest, const uint8_t *gamma)
     }
 }
 
-#if DOOM_ROTATE
-/*
- * Rotated 90 degrees: dest(dx, dy) reads src(sx = dy, sy = dx*200/240).
- * ymap[dx] = dx*5/6 is computed once; the per-frame loop has no divides
- * and no multiplies, just table lookups and the palette lookup.
- */
-static uint8_t rot_ymap[DST_W];
-
-static void build_ymap(void)
+static void lcd_cmd(uint8_t c)
 {
-    unsigned acc = 0;
-    int dx;
-
-    for (dx = 0; dx < DST_W; dx++) {
-        unsigned y = acc / DST_W;      /* 0..199, nearest-down */
-        rot_ymap[dx] = (uint8_t)y;
-        acc += SRC_H;
-    }
+    LCDIF_SCMD0 = (uint16_t)c;
 }
-#else
-static uint8_t flat_xmap[DST_W];
-static uint8_t flat_ymap[DST_H];
 
-static void build_ymap(void)
+static void lcd_dat(uint8_t d)
 {
-    unsigned acc = 0;
+    LCDIF_SDAT0 = (uint16_t)d;
+}
+
+/* Window 0..319 x 0..239 in the rotated (MADCTL) coordinate system. */
+static void lcd_set_window(void)
+{
+    lcd_cmd(0x2Au);
+    lcd_dat(0x01u);
+    lcd_dat(0x3Fu);          /* 319 */
+    lcd_dat(0x00u);
+    lcd_dat(0x00u);
+    lcd_cmd(0x2Bu);
+    lcd_dat(0x00u);
+    lcd_dat(0x00u);
+    lcd_dat(0x00u);
+    lcd_dat(0xEFu);          /* 239 */
+    lcd_cmd(0x2Cu);
+}
+
+/* Restore the panel to its native 240x320 orientation (called on exit so
+ * the loader menu is drawn correctly again). */
+void x10i_lcd_shutdown(void)
+{
+    lcd_cmd(0x36u);
+    lcd_dat(0x00u);
+}
+
+/* Push the 320x240 RGB565 framebuffer; same byte order as lcd_x10i.c. */
+static void x10i_flush_fb(void)
+{
+    const uint16_t *p = framebuf;
     int i;
 
-    for (i = 0; i < DST_W; i++) {
-        flat_xmap[i] = (uint8_t)(acc / DST_W);
-        acc += SRC_W;
-    }
-    acc = 0;
-    for (i = 0; i < DST_H; i++) {
-        unsigned y = acc / DST_H;
-        flat_ymap[i] = (uint8_t)(y >= SRC_H ? SRC_H - 1 : y);
-        acc += SRC_H;
+    lcd_set_window();
+    for (i = 0; i < NPIX; i++) {
+        uint16_t c = p[i];
+
+        lcd_dat((uint8_t)(c >> 8));
+        lcd_dat((uint8_t)(c & 0xFFu));
     }
 }
-#endif
 
+/*
+ * I_FinishUpdate -> app_scr_update: convert 320x240 palette indices to
+ * RGB565.  Sequential reads and 32-bit writes to the framebuffer; the
+ * palette table is only 512 bytes.
+ */
 void app_scr_update(uint8_t *src, void *dest)
 {
-    static int maps_ready;
     static uint32_t conv_total, flush_total;
     static unsigned frames;
     uint32_t t0, t1;
-    uint16_t *dst = (uint16_t *)dest;
-    int dx, dy;
+    uint32_t *d32 = (uint32_t *)dest;
+    int i;
 
-    if (!maps_ready) {
-        build_ymap();
-        maps_ready = 1;
-    }
-    if (src == 0 || dst == 0) {
+    if (src == 0 || dest == 0) {
         return;
     }
 
     t0 = sys_timer_ms();
+    for (i = 0; i < NPIX / 2; i++) {
+        uint32_t lo = pal565[src[i * 2]];
+        uint32_t hi = pal565[src[i * 2 + 1]];
 
-#if DOOM_ROTATE
-    for (dy = 0; dy < DST_H; dy++) {
-        int sx = DOOM_FLIP_Y ? (DST_H - 1 - dy) : dy;  /* 0..319, 1:1 */
-        const uint8_t *col = src + sx;
-        uint16_t *row = dst + dy * DST_W;
-
-        for (dx = 0; dx < DST_W; dx++) {
-            int ix = DOOM_FLIP_X ? (DST_W - 1 - dx) : dx;
-            int sy = rot_ymap[ix];                     /* 0..199 */
-            row[dx] = pal565[col[sy * SRC_W]];
-        }
+        d32[i] = lo | (hi << 16);
     }
-#else
-    for (dy = 0; dy < DST_H; dy++) {
-        int iy = DOOM_FLIP_Y ? (DST_H - 1 - dy) : dy;
-        int sy = flat_ymap[iy];
-        const uint8_t *srow = src + sy * SRC_W;
-        uint16_t *drow = dst + dy * DST_W;
-
-        for (dx = 0; dx < DST_W; dx++) {
-            int ix = DOOM_FLIP_X ? (DST_W - 1 - dx) : dx;
-            drow[dx] = pal565[srow[flat_xmap[ix]]];
-        }
-    }
-#endif
-
     t1 = sys_timer_ms();
-    if (x10i_api != 0 && x10i_api->lcd_flush != 0) {
-        x10i_api->lcd_flush(x10i_api);
-    }
+    x10i_flush_fb();
+
     if (frames < 10u) {
         conv_total += t1 - t0;
         flush_total += sys_timer_ms() - t1;
@@ -175,20 +153,20 @@ void app_scr_update(uint8_t *src, void *dest)
     }
 }
 
-/* Called once from I_InitGraphics(): start from a clean black panel. */
+/* Called once from I_InitGraphics(): rotate the panel, clear to black. */
 void sys_start(void)
 {
-    char line[48];
+    char line[64];
 
-    snprintf(line, sizeof(line), "doom: sys_start rotate=%d flipx=%d flipy=%d\n",
-             DOOM_ROTATE, DOOM_FLIP_X, DOOM_FLIP_Y);
+    lcd_cmd(0x36u);
+    lcd_dat((uint8_t)DOOM_MADCTL);
+    snprintf(line, sizeof(line), "doom: sys_start 320x240 madctl=0x%02x\n",
+             (unsigned)DOOM_MADCTL);
     x10i_log(line);
     if (framebuf != 0) {
-        memset(framebuf, 0, (size_t)DST_W * DST_H * 2u);
+        memset(framebuf, 0, (size_t)NPIX * 2u);
     }
-    if (x10i_api != 0 && x10i_api->lcd_flush != 0) {
-        x10i_api->lcd_flush(x10i_api);
-    }
+    x10i_flush_fb();
 }
 
 /* The ST7789V framebuffer is pushed synchronously in app_scr_update(). */
