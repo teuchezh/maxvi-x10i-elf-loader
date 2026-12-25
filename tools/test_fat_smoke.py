@@ -59,6 +59,7 @@ int sd_read_sector(uint32_t lba, void *buf)
 
 struct rec {
     char name[13];
+    char long_name[64];
     uint8_t attr;
     uint8_t pad[2];
     uint32_t cluster;
@@ -76,6 +77,9 @@ static int cb(const fat_entry_t *e, void *user)
     if (g_rec_count < OUT_MAX) {
         for (i = 0; i < 13u; i++) {
             g_records[g_rec_count].name[i] = e->name[i];
+        }
+        for (i = 0; i < 64u; i++) {
+            g_records[g_rec_count].long_name[i] = e->long_name[i];
         }
         g_records[g_rec_count].attr = e->attr;
         g_records[g_rec_count].cluster = e->cluster;
@@ -220,11 +224,12 @@ class Emu:
 
     def records(self):
         n = struct.unpack("<I", self.uc.mem_read(self.syms["g_rec_count"], 4))[0]
-        raw = bytes(self.uc.mem_read(self.syms["g_records"], n * 24))
+        raw = bytes(self.uc.mem_read(self.syms["g_records"], n * 88))
         out = []
         for i in range(n):
-            name, attr, clus, size = struct.unpack_from("<13sB2xII", raw, i * 24)
-            out.append((name.split(b"\0")[0].decode("latin1"), attr, clus, size))
+            name, lname, attr, clus, size = struct.unpack_from("<13s64sB2xII", raw, i * 88)
+            out.append((name.split(b"\0")[0].decode("latin1"),
+                        lname.split(b"\0")[0].decode("latin1"), attr, clus, size))
         return out
 
     def vol(self):
@@ -286,6 +291,47 @@ def lfn_dummy():
     put16(e, 26, 0)
     put16(e, 28, 0)
     return bytes(e)
+
+
+LFN_OFFS = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30]
+
+
+def lfn_checksum(name11):
+    raw = name11.encode("ascii").ljust(11, b" ")[:11]
+    s = 0
+    for b in raw:
+        s = (((s & 1) << 7) + (s >> 1) + b) & 0xFF
+    return s
+
+
+def lfn_slot(seq_byte, checksum, units13):
+    e = bytearray(32)
+    e[0] = seq_byte & 0xFF
+    e[11] = 0x0F
+    e[12] = 0
+    e[13] = checksum & 0xFF
+    chunk = list(units13)[:13]
+    chunk += [0xFFFF] * (13 - len(chunk))
+    for k, off in enumerate(LFN_OFFS):
+        put16(e, off, chunk[k])
+    return bytes(e)
+
+
+def lfn_entries(long_name, name11, checksum_delta=0):
+    """VFAT LFN slots for long_name (on-disk order: last slot first)."""
+    cs = lfn_checksum(name11) ^ checksum_delta
+    units = [ord(c) for c in long_name] + [0]
+    slots = (len(units) + 12) // 13
+    out = []
+    for seq in range(slots, 0, -1):
+        chunk = units[(seq - 1) * 13:seq * 13]
+        out.append(lfn_slot(seq | (0x40 if seq == slots else 0), cs, chunk))
+    return out
+
+
+def lfn_file(long_name, name11, attr, cluster=0, size=0, ntres=0, checksum_delta=0):
+    return lfn_entries(long_name, name11, checksum_delta) + [
+        dirent(name11, attr, cluster, size, ntres=ntres)]
 
 
 def end_marker():
@@ -365,6 +411,12 @@ def build_fat16():
     content["LEVEL3.TXT"] = b"hello, deep!"
     content["note.txt"] = b"hello"
     content["BIG.BIN"] = pattern(2, 9192)
+    content["hello_app.elf"] = b"ELF-PAYLOAD-16"
+    content["short.txt"] = b"short"
+    content["cross_sector_file.txt"] = b"crossing"
+    content["Second File.txt"] = b"second-long"
+    content["inner_long_name.txt"] = b"inner-long"
+    content["Long Name.txt"] = b"long in subdir"
 
     alloc([5, 7]); write_file([5, 7], content["TEST.TXT"])
     alloc([17]); write_file([17], content["note.txt"])
@@ -372,6 +424,27 @@ def build_fat16():
     alloc([15]); write_file([15], content["LEVEL3.TXT"])
     alloc([10, 11, 12, 13, 14]); write_file([10, 11, 12, 13, 14], content["BIG.BIN"])
     alloc([6]); alloc([9])
+    alloc([18]); alloc([19]); alloc([20]); alloc([21]); alloc([22]); alloc([23]); alloc([24])
+    write_dir([18], [
+        dirent(".          ", 0x10, 18, 0),
+        dirent("..         ", 0x10, 0, 0),
+        *lfn_file("inner_long_name.txt", "INNERL~1TXT", 0x20, 19,
+                  len(content["inner_long_name.txt"])),
+        end_marker(),
+    ])
+    write_file([19], content["inner_long_name.txt"])
+    write_file([20], content["Long Name.txt"])
+    write_file([21], content["hello_app.elf"])
+    write_file([22], content["cross_sector_file.txt"])
+    write_file([23], content["Second File.txt"])
+    write_file([24], content["short.txt"])
+
+    # Broken LFN cases: wrong sequence, bad checksum, orphan slot, deleted slot.
+    brk = lfn_entries("BROKEN_SEQ.txt", "BROKE~1 TXT")
+    brk[1] = bytes([0x02]) + brk[1][1:]          # seq 2 where seq 1 expected
+    orphan = lfn_entries("orphan_name.txt", "ORPHAN~1TXT")[-1]   # seq 1, no 0x40
+    dr2, dr1 = lfn_entries("deleted_reset.txt", "DELRES~1TXT")
+    dead = dirent("GONE    TXT", 0x20, 0, 0, first=0xE5)
 
     root = [
         dirent("TESTVOL", 0x08),
@@ -384,6 +457,24 @@ def build_fat16():
         dirent("..         ", 0x20, 0, 0),
         dirent("EMPTY   BIN", 0x20, 0, 0),
         dirent("BIG     BIN", 0x20, 10, len(content["BIG.BIN"])),
+        # idx 10..12: 2-slot LFN before 8.3 entry
+        *lfn_file("hello_app.elf", "HELLO_~1ELF", 0x20, 21, len(content["hello_app.elf"])),
+        # idx 13..14: 1-slot LFN (fits in one slot)
+        *lfn_file("short.txt", "SHORT~1 TXT", 0x20, 24, len(content["short.txt"])),
+        # idx 15..17: LFN chain crosses the sector boundary (15 -> 16)
+        *lfn_file("Long Directory", "LONGDI~1", 0x10, 18, 0),
+        # another LFN file with spaces, then a cross-boundary file
+        *lfn_file("Second File.txt", "SECON~1 TXT", 0x20, 23, len(content["Second File.txt"])),
+        *lfn_file("cross_sector_file.txt", "CROSS_~1TXT", 0x20, 22,
+                  len(content["cross_sector_file.txt"])),
+        # broken sequence -> 8.3 entry only, long_name == ""
+        brk[0], brk[1], dirent("BROKE~1 TXT", 0x20, 0, 0),
+        # bad checksum -> long_name == ""
+        *lfn_file("bad_checksum.txt", "BADCKS~1TXT", 0x20, checksum_delta=1),
+        # idx 27..28: orphan seq 1 without 0x40 -> long_name == ""
+        orphan, dirent("ORPHAN~1TXT", 0x20, 0, 0),
+        # idx 29..32: deleted slot in the middle breaks the chain
+        dr2, dead, dr1, dirent("DELRES~1TXT", 0x20, 0, 0),
         end_marker(),
     ]
     img.write(RSVD + NFATS * FATSZ, 0, b"".join(root))
@@ -392,6 +483,7 @@ def build_fat16():
         dirent("..         ", 0x10, 0, 0),
         dirent("INNER   TXT", 0x20, 8, len(content["INNER.TXT"])),
         dirent("DEEP       ", 0x10, 9, 0),
+        *lfn_file("Long Name.txt", "LONGNA~1TXT", 0x20, 20, len(content["Long Name.txt"])),
         end_marker(),
     ])
     write_dir([9], [
@@ -487,10 +579,14 @@ def build_fat32(part_lba=63, mbr_extra=None, total=70000):
     content["LOG1.TXT"] = pattern(6, 200)
     content["LOG2.TXT"] = pattern(7, 100)
     content["DEEP32.TXT"] = b"deep32deep"
+    content["trail.txt . "] = b"trailing"
+    content["cafe"] = b"coffee"
+    content["deep_long_name.txt"] = b"deep-long"
 
     alloc([5, 6]); alloc([7]); alloc([8, 20]); alloc([30, 31, 32, 33])
     alloc([40]); alloc([41]); alloc([42]); alloc([43]); alloc([126, 127, 128])
     alloc([0x10005]); alloc([129]); alloc([130])
+    alloc([44]); alloc([45]); alloc([46]); alloc([47])
     write_file([7], content["HELLO.TXT"])
     write_file([129], content["note.txt"])
     write_file([126, 127, 128], content["SECTOR.DAT"])
@@ -500,6 +596,17 @@ def build_fat32(part_lba=63, mbr_extra=None, total=70000):
     write_file([40], content["LOG1.TXT"])
     write_file([43], content["LOG2.TXT"])
     write_file([42], content["DEEP32.TXT"])
+    write_file([46], content["trail.txt . "])
+    write_file([47], content["cafe"])
+    write_file([45], content["deep_long_name.txt"])
+
+    write_dir([44], [
+        dirent(".          ", 0x10, 44, 0),
+        dirent("..         ", 0x10, 0, 0),
+        *lfn_file("deep_long_name.txt", "DEEPLO~1TXT", 0x20, 45,
+                  len(content["deep_long_name.txt"])),
+        end_marker(),
+    ])
 
     write_dir([5, 6], [
         dirent("FAT32VOL", 0x08),
@@ -512,6 +619,13 @@ def build_fat32(part_lba=63, mbr_extra=None, total=70000):
         dirent("HIGH    BIN", 0x20, 0x10005, len(content["HIGH.BIN"])),
         dirent("BIG32   DAT", 0x20, 30, len(content["BIG32.DAT"])),
         dirent("SECOND  TXT", 0x20, 130, len(content["SECOND.TXT"])),
+        # trailing spaces/dots in the LFN are trimmed
+        *lfn_file("trail.txt . ", "TRAIL~1 TXT", 0x20, 46, len(content["trail.txt . "])),
+        # directory with LFN
+        *lfn_file("Long Folder Name", "LONGFO~1", 0x10, 44, 0),
+        # non-ASCII becomes '?'; chain crosses the cluster/sector boundary
+        # (entry 15 is the last slot of cluster 5, entry 16 is in cluster 6)
+        *lfn_file("caf\u00e9 menu.txt", "CAFEM~1 TXT", 0x20, 47, len(content["cafe"])),
         end_marker(),
     ])
     write_dir([8, 20], [
@@ -570,17 +684,36 @@ def main():
     for k, v in vol.items():
         check(gv[k] == v, "fat16 vol.%s=%r expect %r" % (k, gv[k], v))
     root_expect = [
-        ("TEST.TXT", 0x20, 5, 1500),
-        ("readme.txt", 0x20, 17, 5),
-        ("SUBDIR", 0x10, 6, 0),
-        ("EMPTY.BIN", 0x20, 0, 0),
-        ("BIG.BIN", 0x20, 10, 9192),
+        ("TEST.TXT", "", 0x20, 5, 1500),
+        ("readme.txt", "", 0x20, 17, 5),
+        ("SUBDIR", "", 0x10, 6, 0),
+        ("EMPTY.BIN", "", 0x20, 0, 0),
+        ("BIG.BIN", "", 0x20, 10, 9192),
+        ("HELLO_~1.ELF", "hello_app.elf", 0x20, 21, 14),
+        ("SHORT~1.TXT", "short.txt", 0x20, 24, 5),
+        ("LONGDI~1", "Long Directory", 0x10, 18, 0),
+        ("SECON~1.TXT", "Second File.txt", 0x20, 23, 11),
+        ("CROSS_~1.TXT", "cross_sector_file.txt", 0x20, 22, 8),
+        ("BROKE~1.TXT", "", 0x20, 0, 0),
+        ("BADCKS~1.TXT", "", 0x20, 0, 0),
+        ("ORPHAN~1.TXT", "", 0x20, 0, 0),
+        ("DELRES~1.TXT", "", 0x20, 0, 0),
     ]
     check_list(emu, "/", root_expect)
     check_list(emu, "", root_expect)
     check_list(emu, "\\", root_expect)
-    check_list(emu, "/subdir", [("INNER.TXT", 0x20, 8, 300), ("DEEP", 0x10, 9, 0)])
-    check_list(emu, "SUBDIR\\DEEP\\", [("LEVEL3.TXT", 0x20, 15, 12)])
+    check_list(emu, "/subdir", [
+        ("INNER.TXT", "", 0x20, 8, 300),
+        ("DEEP", "", 0x10, 9, 0),
+        ("LONGNA~1.TXT", "Long Name.txt", 0x20, 20, 14),
+    ])
+    check_list(emu, "SUBDIR\\DEEP\\", [("LEVEL3.TXT", "", 0x20, 15, 12)])
+    check_list(emu, "/Long Directory", [
+        ("INNERL~1.TXT", "inner_long_name.txt", 0x20, 19, 10)])
+    check_list(emu, "longdi~1", [
+        ("INNERL~1.TXT", "inner_long_name.txt", 0x20, 19, 10)])
+    check_list(emu, "/LONG DIRECTORY/", [
+        ("INNERL~1.TXT", "inner_long_name.txt", 0x20, 19, 10)])
     check(emu.call_str("t_list", "/TEST.TXT") == FAT_E_NOTDIR, "list(file) should be NOTDIR")
     check(emu.call_str("t_list", "/NOPE") == FAT_E_NOTFOUND, "list(nope) should be NOTFOUND")
     check(emu.call_str("t_list", "/EMPTY.BIN") == FAT_E_NOTDIR, "list(empty file) should be NOTDIR")
@@ -592,12 +725,24 @@ def main():
     check(emu.read_file("subdir/deep/level3.txt", 3) == content["LEVEL3.TXT"], "read LEVEL3.TXT")
     check(emu.read_file("/BIG.BIN", 700) == content["BIG.BIN"], "read BIG.BIN (5 clusters)")
     check(emu.read_file("/EMPTY.BIN", 10) == b"", "read EMPTY.BIN (0 bytes)")
+    # LFN open (case-insensitive, multi-component, short alias still works)
+    check(emu.read_file("hello_app.elf") == content["hello_app.elf"], "read via LFN hello_app.elf")
+    check(emu.read_file("/HELLO_APP.ELF") == content["hello_app.elf"], "read via upper LFN")
+    check(emu.read_file("/HELLO_~1.ELF") == content["hello_app.elf"], "read via 8.3 alias")
+    check(emu.read_file("/cross_sector_file.txt") == content["cross_sector_file.txt"],
+          "read cross_sector LFN file")
+    check(emu.read_file("/Long Directory/inner_long_name.txt") == content["inner_long_name.txt"],
+          "read via LFN dir + LFN file")
+    check(emu.read_file("/SUBDIR/Long Name.txt") == content["Long Name.txt"],
+          "read /SUBDIR/Long Name.txt")
+    check(emu.read_file("subdir\\long name.txt") == content["Long Name.txt"],
+          "read subdir\\long name.txt")
 
     # open errors
     check(emu.call_str("t_open", "/SUBDIR") == FAT_E_ISDIR, "open(dir) should be ISDIR")
     check(emu.call_str("t_open", "/NOPE.TXT") == FAT_E_NOTFOUND, "open(nope) should be NOTFOUND")
     check(emu.call_str("t_open", "/TEST.TXT/XX") == FAT_E_NOTDIR, "open(file/xx) should be NOTDIR")
-    check(emu.call_str("t_open", "/LONGFILENAME.TXT") == FAT_E_NOTFOUND, "open(long name) NOTFOUND")
+    check(emu.call_str("t_open", "/LONGFILENAME.TXT") == FAT_E_NOTFOUND, "open(missing long name) NOTFOUND")
     check(emu.call_str("t_open", "") == FAT_E_NOTFOUND, "open(empty) NOTFOUND")
     check(emu.call_str("t_open", "/SUBDIR/../TEST.TXT") == FAT_E_NOTFOUND, "open(..) NOTFOUND")
     check(emu.call_str("t_open", ".\\TEST.TXT") == 0, "open(.\\TEST.TXT) with ./ component")
@@ -656,20 +801,29 @@ def main():
     for k, v in vol.items():
         check(gv[k] == v, "fat32 vol.%s=%r expect %r" % (k, gv[k], v))
     check_list(emu, "/", [
-        ("HELLO.TXT", 0x20, 7, 30),
-        ("LOGS", 0x10, 8, 0),
-        ("note.txt", 0x20, 129, 11),
-        ("SECTOR.DAT", 0x20, 126, 1536),
-        ("HIGH.BIN", 0x20, 0x10005, 10),
-        ("BIG32.DAT", 0x20, 30, 1636),
-        ("SECOND.TXT", 0x20, 130, 6),
+        ("HELLO.TXT", "", 0x20, 7, 30),
+        ("LOGS", "", 0x10, 8, 0),
+        ("note.txt", "", 0x20, 129, 11),
+        ("SECTOR.DAT", "", 0x20, 126, 1536),
+        ("HIGH.BIN", "", 0x20, 0x10005, 10),
+        ("BIG32.DAT", "", 0x20, 30, 1636),
+        ("SECOND.TXT", "", 0x20, 130, 6),
+        ("TRAIL~1.TXT", "trail.txt", 0x20, 46, 8),
+        ("LONGFO~1", "Long Folder Name", 0x10, 44, 0),
+        ("CAFEM~1.TXT", "caf? menu.txt", 0x20, 47, 6),
     ])
     check_list(emu, "/LOGS", [
-        ("LOG1.TXT", 0x20, 40, 200),
-        ("SUB", 0x10, 41, 0),
-        ("LOG2.TXT", 0x20, 43, 100),
+        ("LOG1.TXT", "", 0x20, 40, 200),
+        ("SUB", "", 0x10, 41, 0),
+        ("LOG2.TXT", "", 0x20, 43, 100),
     ])
-    check_list(emu, "/logs/sub", [("DEEP32.TXT", 0x20, 42, 10)])
+    check_list(emu, "/logs/sub", [("DEEP32.TXT", "", 0x20, 42, 10)])
+    check_list(emu, "/Long Folder Name", [
+        ("DEEPLO~1.TXT", "deep_long_name.txt", 0x20, 45, 9)])
+    check(emu.read_file("/Long Folder Name/deep_long_name.txt") == content["deep_long_name.txt"],
+          "fat32 read LFN dir + LFN file")
+    check(emu.read_file("/CAFEM~1.TXT") == content["cafe"], "fat32 read non-ASCII LFN via 8.3")
+    check(emu.read_file("/TRAIL~1.TXT") == content["trail.txt . "], "fat32 read trimmed LFN via 8.3")
     for path, key, chunk in [
         ("/HELLO.TXT", "HELLO.TXT", 7), ("/NOTE.TXT", "note.txt", 512),
         ("/SECTOR.DAT", "SECTOR.DAT", 137), ("/HIGH.BIN", "HIGH.BIN", 3),

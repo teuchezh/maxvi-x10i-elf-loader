@@ -382,11 +382,139 @@ static int name_eq(const char *a, const char *b)
     }
 }
 
+/* ---- VFAT long file names (LFN) ------------------------------------------ */
+/*
+ * Small assembly buffer for one LFN chain (up to 63 chars + NUL).  It lives
+ * on the stack of fat_list_dir() / lookup_in_dir() so that a callback calling
+ * fat_open() cannot disturb the listing state.
+ */
+typedef struct {
+    char    ch[64];         /* raw LFN chars, 0 where NUL/padding was */
+    uint8_t active;         /* inside an LFN chain */
+    uint8_t valid;          /* chain so far is consistent */
+    uint8_t total;          /* ordinal of the 0x40 (last) slot */
+    uint8_t expect;         /* next expected ordinal (counts down to 0) */
+    uint8_t count;          /* slots accepted */
+    uint8_t cksum;          /* checksum byte from the LFN slots */
+} lfn_state_t;
+
+static void lfn_reset(lfn_state_t *l)
+{
+    l->active = 0;
+    l->valid = 0;
+    l->total = 0;
+    l->expect = 0;
+    l->count = 0;
+}
+
+static void lfn_init(lfn_state_t *l)
+{
+    int i;
+
+    for (i = 0; i < 64; i++) {
+        l->ch[i] = 0;
+    }
+    lfn_reset(l);
+    l->cksum = 0;
+}
+
+/* byte offset of the k-th UTF-16 unit (0..12) inside a 32-byte LFN slot */
+static uint8_t lfn_off(int k)
+{
+    if (k < 5) {
+        return (uint8_t)(1 + (k << 1));
+    }
+    if (k < 11) {
+        return (uint8_t)(14 + ((k - 5) << 1));
+    }
+    return (uint8_t)(28 + ((k - 11) << 1));
+}
+
+/* 8-bit checksum of the raw 11-byte 8.3 name (no division/table) */
+static uint8_t short_cksum(const uint8_t *r)
+{
+    uint8_t s = 0;
+    int i;
+
+    for (i = 0; i < 11; i++) {
+        s = (uint8_t)(((s & 1u) ? 0x80u : 0u) + (s >> 1) + r[i]);
+    }
+    return s;
+}
+
+/* Feed one LFN slot into the chain (slots arrive last-first on disk). */
+static void lfn_add(lfn_state_t *l, const uint8_t *e)
+{
+    uint8_t b = e[0];
+    uint8_t seq = b & 0x1Fu;
+    int base, k;
+
+    if ((b & 0x40u) != 0u) {
+        lfn_init(l);
+        l->active = 1;
+        if (seq == 0u || seq > 20u) {
+            l->valid = 0;
+            return;
+        }
+        l->total = seq;
+        l->expect = seq;
+        l->cksum = e[13];
+        l->valid = 1;
+    } else if (!l->active) {
+        l->active = 1;
+        l->valid = 0;
+        return;
+    }
+    if (!l->valid || seq == 0u || seq != l->expect || e[13] != l->cksum) {
+        l->valid = 0;
+        return;
+    }
+    base = (int)(seq - 1u) * 13;
+    for (k = 0; k < 13; k++) {
+        uint32_t cp = le16(e + lfn_off(k));
+        int pos = base + k;
+
+        if (pos >= 63) {
+            continue;
+        }
+        if (cp == 0u || cp == 0xFFFFu) {
+            l->ch[pos] = '\0';
+        } else if (cp < 0x20u || cp > 0x7Eu) {
+            l->ch[pos] = '?';
+        } else {
+            l->ch[pos] = (char)cp;
+        }
+    }
+    l->count++;
+    l->expect = (uint8_t)(seq - 1u);
+}
+
+/* Validate a completed chain against the 8.3 slot and copy out->long_name. */
+static void lfn_take(lfn_state_t *l, const uint8_t *e, fat_entry_t *out)
+{
+    int n = 0;
+
+    out->long_name[0] = '\0';
+    if (l->active && l->valid && l->expect == 0u && l->total != 0u &&
+        l->count == l->total && l->cksum == short_cksum(e)) {
+        while (n < 63 && l->ch[n] != '\0') {
+            out->long_name[n] = l->ch[n];
+            n++;
+        }
+        while (n > 0 && (out->long_name[n - 1] == ' ' || out->long_name[n - 1] == '.')) {
+            n--;
+        }
+        out->long_name[n] = '\0';
+    }
+    lfn_reset(l);
+}
+
 /*
  * Decode one 32-byte directory slot: 1 = visible entry in *out, 0 = skip
  * (deleted, LFN, volume label, "." / ".."), -1 = end-of-directory marker.
+ * LFN slots update *l; deleted/volume/"." slots break any pending chain.
  */
-static int parse_entry(const uint8_t *e, fat_entry_t *out)
+static int parse_entry(const uint8_t *e, fat_entry_t *out, lfn_state_t *l)
 {
     uint8_t attr = e[11];
     uint32_t cl;
@@ -395,15 +523,23 @@ static int parse_entry(const uint8_t *e, fat_entry_t *out)
         return -1;
     }
     if (e[0] == 0xE5u) {
+        lfn_reset(l);
         return 0;
     }
-    if (attr == 0x0Fu || (attr & FAT_ATTR_VOLID) != 0u) {
+    if (attr == 0x0Fu) {
+        lfn_add(l, e);
+        return 0;
+    }
+    if ((attr & FAT_ATTR_VOLID) != 0u) {
+        lfn_reset(l);
         return 0;
     }
     if (e[0] == '.' && (e[1] == ' ' || e[1] == '.')) {
+        lfn_reset(l);
         return 0;
     }
     fmt_83(e, out->name);
+    lfn_take(l, e, out);
     out->attr = attr;
     out->size = le32(e + 28);
     cl = le16(e + 26);
@@ -425,10 +561,12 @@ static uint32_t root_start(void)
 static int lookup_in_dir(uint32_t dir_clus, const char *name, fat_entry_t *out)
 {
     dir_iter_t it;
+    lfn_state_t lfn;
     uint32_t lba;
     int r;
 
     dir_init(&it, dir_clus);
+    lfn_init(&lfn);
     for (;;) {
         int pr;
         uint32_t i;
@@ -446,11 +584,12 @@ static int lookup_in_dir(uint32_t dir_clus, const char *name, fat_entry_t *out)
             return FAT_E_SD;
         }
         for (i = 0; i < 16u; i++) {
-            pr = parse_entry(g_tmp + (i << 5), out);
+            pr = parse_entry(g_tmp + (i << 5), out, &lfn);
             if (pr < 0) {
                 return FAT_E_NOTFOUND;
             }
-            if (pr > 0 && name_eq(out->name, name)) {
+            if (pr > 0 && (name_eq(out->name, name) ||
+                           (out->long_name[0] != '\0' && name_eq(out->long_name, name)))) {
                 return FAT_OK;
             }
         }
@@ -460,9 +599,9 @@ static int lookup_in_dir(uint32_t dir_clus, const char *name, fat_entry_t *out)
 
 /* ---- path handling ------------------------------------------------------- */
 /*
- * Extract the next path component into comp (13 bytes), upper-cased, with
+ * Extract the next path component into comp (64 bytes), upper-cased, with
  * '/' and '\' both accepted as separators.  Returns 1 = component, 0 = end
- * of path, FAT_E_NOTFOUND = component longer than 12 chars (cannot be 8.3).
+ * of path, FAT_E_NOTFOUND = component longer than 63 chars (LFN limit).
  */
 static int path_next(const char **pp, char *comp)
 {
@@ -477,7 +616,7 @@ static int path_next(const char **pp, char *comp)
         return 0;
     }
     while (*p != '\0' && *p != '/' && *p != '\\') {
-        if (n >= 12) {
+        if (n >= 63) {
             return FAT_E_NOTFOUND;
         }
         comp[n++] = upcase(*p++);
@@ -497,7 +636,7 @@ static int resolve_dir(const char *path, uint32_t *out)
         return FAT_E_ARG;
     }
     for (;;) {
-        char comp[13];
+        char comp[64];
         fat_entry_t e;
         int r = path_next(&p, comp);
 
@@ -534,6 +673,7 @@ int fat_list_dir(const char *path, fat_dir_cb cb, void *user)
 {
     uint32_t start, lba;
     dir_iter_t it;
+    lfn_state_t lfn;
     int r;
 
     if (!g_mounted) {
@@ -544,6 +684,7 @@ int fat_list_dir(const char *path, fat_dir_cb cb, void *user)
         return r;
     }
     dir_init(&it, start);
+    lfn_init(&lfn);
     for (;;) {
         uint32_t i;
 
@@ -561,7 +702,7 @@ int fat_list_dir(const char *path, fat_dir_cb cb, void *user)
         }
         for (i = 0; i < 16u; i++) {
             fat_entry_t e;
-            int pr = parse_entry(g_dir + (i << 5), &e);
+            int pr = parse_entry(g_dir + (i << 5), &e, &lfn);
 
             if (pr < 0) {
                 return FAT_OK;
@@ -590,10 +731,10 @@ int fat_open(const char *path, fat_file_t *f)
     cur = root_start();
 
     for (;;) {
-        char comp[13];
+        char comp[64];
         fat_entry_t e;
         const char *q;
-        char peek[13];
+        char peek[64];
         int r = path_next(&p, comp);
 
         if (r < 0) {

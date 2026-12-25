@@ -3,8 +3,10 @@
  *
  * Sits on top of sd_x10i (sd_init/sd_read_sector) and uses the fixed PSRAM
  * scratch buffers declared in sd_x10i.h (SD_BUF_FAT, SD_BUF_DIR, SD_BUF_TMP).
- * No dynamic allocation, no writes to the card, no LFN support (8.3 names
- * only), no FAT12 (reported as FAT_E_FAT12).
+ * No dynamic allocation, no writes to the card, no FAT12 (reported as
+ * FAT_E_FAT12).  VFAT long names (LFN) are decoded into fat_entry_t.long_name
+ * (ASCII only, non-ASCII replaced by '?', up to 63 chars) and can be used to
+ * list and to open files/directories; the 8.3 name is always available too.
  *
  * Supported layouts:
  *   - MBR partition table with a FAT16 (0x04/0x06/0x0E) or FAT32 (0x0B/0x0C)
@@ -48,11 +50,12 @@ enum {
     FAT_E_IO        = -11   /* corrupt chain / cluster out of range */
 };
 
-/* One 8.3 directory entry (LFN, volume labels, deleted entries, "." and
-
- * ".." are filtered out by the iterator). */
+/* One directory entry: the 8.3 name plus the decoded VFAT long name (if any).
+ * LFN records, volume labels, deleted entries, "." and ".." are filtered out
+ * by the iterator. */
 typedef struct {
     char     name[13];      /* "NAME.EXT", NUL-terminated (max 12 chars) */
+    char     long_name[64]; /* LFN as written, NUL-terminated; "" if none */
     uint8_t  attr;          /* FAT_ATTR_* */
     uint32_t cluster;       /* first cluster (0 for empty files) */
     uint32_t size;          /* file size in bytes (0 for directories) */
@@ -110,7 +113,8 @@ int fat_last_detail(void);
 
 /*
  * List a directory.  path selects the directory: "" / "/" for the root,
- * "DIR", "/DIR/SUB", "DIR\\SUB" for subdirectories (case-insensitive 8.3).
+ * "DIR", "/DIR/SUB", "DIR\\SUB" for subdirectories (case-insensitive 8.3 or
+ * long name, up to 63 chars per component).
  * Calls cb for every visible entry; entries are visited in on-disk order.
  * The callback may call fat_open()/fat_read()/fat_seek()/fat_volume() and
  * read files, but must not call fat_list_dir() (the listing buffer
@@ -121,8 +125,9 @@ int fat_list_dir(const char *path, fat_dir_cb cb, void *user);
 
 /*
  * Open a file by path: "FILE.TXT", "/DIR/FILE.TXT", "DIR\\SUB\\FILE.BIN".
- * 8.3 names, case-insensitive; LFN names are not found.  Directories give
- * FAT_E_ISDIR.  Returns FAT_OK or a negative code.
+ * Components may be 8.3 names or VFAT long names (case-insensitive ASCII,
+ * up to 63 chars each).  Directories give FAT_E_ISDIR.  Returns FAT_OK or a
+ * negative code.
  */
 int fat_open(const char *path, fat_file_t *f);
 
