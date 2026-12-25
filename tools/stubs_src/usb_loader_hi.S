@@ -10,8 +10,9 @@
  * 0x70006598).  A 9 KB stage-2 image linked at 0x70006000 overwrote that
  * area, after which BootROM usb_uart_write still worked but usb_uart_read
  * never received anything again.  The stub itself lives at 0x70009000 and
- * uses the stack below 0x70009FFC, so 0x70006800..0x70009000 is free for
- * stage 2 (10 KiB).
+ * The stub relocates itself to high SRAM (0x7000AE80) and moves its stack to
+ * 0x7000AE7C before reading stage 2, so the incoming image may overwrite
+ * 0x70009000..0x7000AE7F (stage 2 up to 0x4500 bytes at 0x70006800).
  *
  * Protocol (same as usb-loader.S): prints a banner ending in '>', reads a
  * 4-byte little-endian size, reads that many bytes to 0x70006800, prints
@@ -28,9 +29,23 @@ _start:
     orr     r0, r0, r1
     msr     cpsr_cxsf, r0
 
-    ldr     r0, =0x70009FFC
+    /* Copy the position-independent body (_relocated..end) to 0x7000AE80
+     * and run it from there, so the payload read to 0x70006800.. does not
+     * overwrite the running stub (the old 0x70009000 area is now free). */
+    adr     r0, _relocated
+    ldr     r1, =0x7000AE80
+    mov     r2, #0x160              /* 352 bytes copied; body is <= 0x170 */
+1:  ldrb    r3, [r0], #1
+    strb    r3, [r1], #1
+    subs    r2, r2, #1
+    bne     1b
+    ldr     r0, =0x7000AE7C
     mov     sp, r0
+    ldr     r0, =0x7000AE80
+    mov     pc, r0
+    .ltorg
 
+_relocated:
     adr     r0, welcome_banner
     bl      uart_puts
 

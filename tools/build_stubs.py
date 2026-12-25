@@ -203,8 +203,14 @@ def build_psram_test_stub(gcc):
 
 
 def build_usb_loader_hi_stub(gcc):
-    """Stub at 0x70009000 that loads stage 2 to 0x70006800 (not 0x70006000,
-    which would overwrite the BootROM USB RX state at 0x70006000..0x70006598)."""
+    """Stub relocated to 0x70009000 that loads stage 2 to 0x70006800 (not
+    0x70006000, which would overwrite the BootROM USB RX state at
+    0x70006000..0x70006598).
+
+    At start the stub copies its body (_relocated..end) to 0x7000AE80 and
+    continues there with the stack at 0x7000AE7C, so the incoming image can
+    overwrite 0x70009000 without killing the running loader.  Host window:
+    stage 2 up to 0x4500 bytes at 0x70006800 (ram_boot.py)."""
     gcc = shutil.which(gcc) or gcc
     ld = tool(gcc, "arm-none-eabi-ld")
     objcopy = tool(gcc, "arm-none-eabi-objcopy")
@@ -218,8 +224,8 @@ def build_usb_loader_hi_stub(gcc):
     run([objcopy, "-O", "binary", elf, out])
     size = os.path.getsize(out)
     print("built %s (%d bytes)" % (out, size))
-    if not (64 <= size <= 1024):
-        raise SystemExit("unexpected usb_loader_hi size: %d" % size)
+    if not (64 <= size <= 0x1A4):
+        raise SystemExit("unexpected usb_loader_hi size: %d (body must fit 0x160)" % size)
     return 0
 
 

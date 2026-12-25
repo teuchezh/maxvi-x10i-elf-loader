@@ -410,10 +410,10 @@ def run_hardware(port, stub_path, banner_timeout, baud, reset_probe=False,
                 print("To go back: unplug the cable and pull the battery for a few seconds.")
                 return 0
             payload = open(stage2_path, "rb").read()
-            # usb_loader_hi.bin loads stage 2 to 0x70006800; SRAM is usable up to
-            # 0x7000AFF0 (stage2 stack top), so the window is 0x47F0 bytes.
-            if not (1 <= len(payload) <= 0x47F0):
-                print("stage2 size %d does not fit the 0x70006800..0x7000AFF0 window" % len(payload))
+            # usb_loader_hi.bin loads stage 2 to 0x70006800; max image size is
+            # 0x4500 bytes (the relocated stub code lives at 0x7000AE80).
+            if not (1 <= len(payload) <= 0x4500):
+                print("stage2 size %d does not fit the 0x70006800..0x7000AD00 window" % len(payload))
                 return 4
             # 4 pad bytes: with odd-sized payloads the last byte of the usb_uart_read
             # transfer has been observed to come through as 0 (memprobe lost the final
