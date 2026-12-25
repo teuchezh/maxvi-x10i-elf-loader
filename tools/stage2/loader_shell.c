@@ -1055,6 +1055,18 @@ void stage2_main(void)
     out_str("\r\n");
     keypad_init();
     out_str("[stage2] keypad ready (20 keys)\r\n");
+    {
+        volatile uint32_t n = 200000u;
+        uint32_t a = 0, t0, t1;
+
+        t0 = GPT4_DAT;
+        __asm__ volatile("1: add %0, #1\n\tsub %1, #1\n\tbne 1b"
+                         : "+l"(a), "+l"(n));
+        t1 = GPT4_DAT;
+        out_str("[stage2] clk: 200k iter (add/subs/bne), GPT ticks=");
+        out_dec(t1 - t0);
+        out_str("\r\n");
+    }
 
     cfg.load_base = APP_LOAD_BASE;
     cfg.load_size = APP_LOAD_SIZE;

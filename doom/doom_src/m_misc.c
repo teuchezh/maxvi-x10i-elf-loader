@@ -265,7 +265,7 @@ default_t	defaults[] =
     {"joyb_speed",&joybspeed,2},
 #endif
 
-    {"screenblocks",&screenblocks, 10},
+    {"screenblocks",&screenblocks, 6},
     {"detaillevel",&detailLevel, 0},
 
     {"snd_channels",&numChannels, 3},
