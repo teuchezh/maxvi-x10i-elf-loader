@@ -417,12 +417,23 @@ void D_DoomLoop (void)
 	{
 	    static int fcount;
 	    static uint32_t ft0;
+	    static int lvcount;
+	    static uint32_t lvt0;
 
 	    if (fcount == 0) {
 		fcount = 1;
 		ft0 = sys_timer_ms();
 	    } else if (++fcount == 12) {
 		printf ("doom: 10 frames in %u ms\n", (unsigned)(sys_timer_ms() - ft0));
+	    }
+	    if (gamestate == GS_LEVEL) {
+		if (lvcount == 0) {
+		    lvcount = 1;
+		    lvt0 = sys_timer_ms();
+		    printf ("doom: level started\n");
+		} else if (++lvcount == 12) {
+		    printf ("doom: level 10 frames in %u ms\n", (unsigned)(sys_timer_ms() - lvt0));
+		}
 	    }
 	}
 #endif
