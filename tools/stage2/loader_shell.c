@@ -465,6 +465,10 @@ static void sd_launcher(const mv_exec_config_t *cfg)
         out_str("[stage2] SD/FAT mount failed rc=");
         out_dec((uint32_t)(-rc));
         out_str(" -> USB upload mode\r\n");
+        /* Clean screen: uninitialised ST7789 GRAM looks like colour noise. */
+        g_menu_count = 0;
+        g_menu_sel = 0;
+        launcher_draw("USB upload mode");
         return;
     }
     out_str("[stage2] SD/FAT mounted; scanning root for *.ELF ...\r\n");
@@ -478,6 +482,7 @@ static void sd_launcher(const mv_exec_config_t *cfg)
     out_str("\r\n");
     if (g_menu_count == 0) {
         out_str("[stage2] no .ELF in SD root -> USB upload mode\r\n");
+        launcher_draw("USB upload mode");
         return;
     }
 
