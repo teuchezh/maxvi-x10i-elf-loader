@@ -540,10 +540,11 @@ static void sd_launcher(const mv_exec_config_t *cfg)
                         out_dec((uint32_t)rc);
                     }
                     out_str("\r\n");
-                    lcd_x10i_flush_all();
-                    launcher_draw(rc < 0 ? "LOADER ERROR - see USB log" : "APP DONE - see USB log");
-                    lcd_x10i_delay_ms(1500u);
-                    launcher_draw(0);
+                    if (rc < 0) {
+                        launcher_draw("LOADER ERROR - see USB log");
+                        lcd_x10i_delay_ms(1500u);
+                    }
+                    launcher_draw(0);        /* back to the menu immediately */
                 } else {
                     out_str("[stage2] fat_read failed rc = ");
                     out_dec((uint32_t)(rc < 0 ? -rc : rc));
