@@ -281,7 +281,60 @@ static void p_fill(void *u, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t
     }
 }
 
-static int32_t p_key_poll(void *u) { (void)u; return 0; }
+/* ---- keypad (X10i matrix, confirmed on hardware 25.12.2026) ------------- */
+#define KP_BASE_ADDR    0xA00D0000u
+#define KP_REG(n)       (*(volatile uint32_t *)(KP_BASE_ADDR + 4u * (n)))   /* n=1..5 -> MEM1..MEM5 */
+#define KEYPAD_MUX_0C10 (*(volatile uint32_t *)0xA0020C10u)
+#define KEYPAD_MUX_0C20 (*(volatile uint32_t *)0xA0020C20u)
+
+typedef struct { uint8_t reg; uint8_t bit; uint16_t code; } kp_map_t;
+static const kp_map_t g_kp_map[] = {
+    { 1,  0, MV_KEY_0 },     { 2,  2, MV_KEY_1 },     { 1,  3, MV_KEY_2 },     { 4,  0, MV_KEY_3 },
+    { 2,  8, MV_KEY_4 },     { 1,  9, MV_KEY_5 },     { 4,  6, MV_KEY_6 },     { 2, 11, MV_KEY_7 },
+    { 1, 12, MV_KEY_8 },     { 4,  9, MV_KEY_9 },     { 1, 15, MV_KEY_STAR },  { 3, 13, MV_KEY_HASH },
+    { 2, 14, MV_KEY_UP },    { 3,  4, MV_KEY_DOWN },  { 3, 10, MV_KEY_LEFT },  { 3,  1, MV_KEY_RIGHT },
+    { 3,  7, MV_KEY_OK },    { 4, 12, MV_KEY_SOFT1 }, { 5,  5, MV_KEY_SOFT2 }, { 5,  2, MV_KEY_CALL },
+};
+#define KP_MAP_COUNT (sizeof(g_kp_map) / sizeof(g_kp_map[0]))
+static uint32_t g_kp_prev[5];
+
+static void keypad_init(void)
+{
+    uint32_t i;
+
+    KEYPAD_MUX_0C10 = 0x11111100u;
+    KEYPAD_MUX_0C20 = 0x11111111u;
+    for (i = 0; i < 5u; i++) {
+        g_kp_prev[i] = (~KP_REG(i + 1u)) & 0xFFFFu;      /* 1 = pressed (active low) */
+    }
+}
+
+/* Returns a MV_KEY_* code on a new key press, MV_KEY_NONE otherwise. */
+static int32_t p_key_poll(void *u)
+{
+    uint32_t i, now[5];
+
+    (void)u;
+    for (i = 0; i < 5u; i++) {
+        now[i] = (~KP_REG(i + 1u)) & 0xFFFFu;
+    }
+    for (i = 0; i < KP_MAP_COUNT; i++) {
+        uint32_t r = (uint32_t)g_kp_map[i].reg - 1u;
+        uint32_t mask = 1u << g_kp_map[i].bit;
+        if ((now[r] & mask) != 0u && (g_kp_prev[r] & mask) == 0u) {
+            uint32_t j;
+            for (j = 0; j < 5u; j++) {
+                g_kp_prev[j] = now[j];
+            }
+            return (int32_t)g_kp_map[i].code;
+        }
+    }
+    for (i = 0; i < 5u; i++) {
+        g_kp_prev[i] = now[i];
+    }
+    return MV_KEY_NONE;
+}
+
 static uint32_t p_millis(void *u)  { (void)u; return g_ticks; }
 
 static void p_delay_ms(void *u, uint32_t ms)
@@ -405,6 +458,8 @@ void stage2_main(void)
     out_str("[stage2] LCD ready, framebuffer @");
     out_hex(LCD_X10I_FB_ADDR);
     out_str("\r\n");
+    keypad_init();
+    out_str("[stage2] keypad ready (20 keys; red/end key not mapped yet)\r\n");
 
     out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF (max ");
     out_dec(ELF_BUF_MAX);
