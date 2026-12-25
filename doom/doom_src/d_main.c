@@ -43,6 +43,7 @@ static const char rcsid[] = "$Id: d_main.c,v 1.8 1997/02/03 22:45:09 b1 Exp $";
 
 #include "doomdef.h"
 #include "doomstat.h"
+#include "m_swap.h"
 
 #include "dstrings.h"
 #include "sounds.h"
@@ -456,7 +457,13 @@ void D_PageTicker (void)
 //
 void D_PageDrawer (void)
 {
-    V_DrawPatch (0,0, 0, W_CacheLumpName(pagename, PU_CACHE));
+    patch_t *p;
+    printf("D_PageDrawer: load %s\n", pagename);
+    p = W_CacheLumpName(pagename, PU_CACHE);
+    printf("D_PageDrawer: patch %p w=%i h=%i left=%i top=%i\n", p,
+           SHORT(p->width), SHORT(p->height), SHORT(p->leftoffset), SHORT(p->topoffset));
+    V_DrawPatch (0,0, 0, p);
+    printf("D_PageDrawer: drawn\n");
 }
 
 

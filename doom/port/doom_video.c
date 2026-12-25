@@ -48,11 +48,16 @@ static uint16_t pal565[256];
 
 void app_pal_update(uint8_t *pal, void *dest, const uint8_t *gamma)
 {
+    static int first = 1;
     int i;
 
     (void)dest;
     if (pal == 0) {
         return;
+    }
+    if (first) {
+        x10i_log("doom: app_pal_update first\n");
+        first = 0;
     }
     for (i = 0; i < 256; i++) {
         unsigned r = pal[i * 3 + 0];

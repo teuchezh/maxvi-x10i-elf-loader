@@ -252,11 +252,16 @@ V_DrawPatch
 
     for ( ; col<w ; x++, col++, desttop++)
     { 
+	int guard = 0;
 	column = (column_t *)((byte *)patch + LONG(patch->columnofs[col])); 
  
 	// step through the posts in a column 
 	while (column->topdelta != 0xff ) 
 	{ 
+	    if (++guard > 4000) {
+		printf("V_DrawPatch: bad column at col %i (w=%i h=%i)\n", col, w, SHORT(patch->height));
+		break;
+	    }
 	    source = (byte *)column + 3; 
 	    dest = desttop + column->topdelta*SCREENWIDTH; 
 	    count = column->length; 
@@ -265,10 +270,10 @@ V_DrawPatch
 	    { 
 		*dest = *source++; 
 		dest += SCREENWIDTH; 
-	    } 
+	    }
 	    column = (column_t *)(  (byte *)column + column->length 
-				    + 4 ); 
-	} 
+				    + 4 );
+	}
     }			 
 } 
  
