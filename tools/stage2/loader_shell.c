@@ -535,7 +535,7 @@ static void launcher_draw(const char *status)
 
     lcd_x10i_fill_rect(0, 300, 240, 20, 0x001Fu);
     if (status == 0) {
-        status = (g_cwd[0] != '\0') ? "OK=RUN RSOFT=UP LSOFT=USB" : "UP/DN OK=RUN LSOFT=USB";
+        status = (g_cwd[0] != '\0') ? "LSOFT/RSOFT=UP OK=RUN" : "UP/DN OK=RUN LSOFT=USB";
     }
     lcd_x10i_draw_text(6, 306, 1, status, 0xFFFFu, 0x001Fu);
     lcd_x10i_flush_all();
@@ -631,7 +631,7 @@ static void sd_launcher(const mv_exec_config_t *cfg)
             lcd_x10i_delay_ms(5u);
             continue;
         }
-        if (key == MV_KEY_SOFT1) {
+        if (key == MV_KEY_SOFT1 && g_cwd[0] == '\0') {
             out_str("[stage2] LSOFT: USB mode\r\n");
             return;
         }
@@ -645,15 +645,21 @@ static void sd_launcher(const mv_exec_config_t *cfg)
                 g_menu_sel++;
                 launcher_draw(0);
             }
-        } else if (key == MV_KEY_SOFT2) {
-            if (g_cwd[0] != '\0') {
-                cwd_up();
-                refresh_dir();
-                launcher_draw(0);
-            }
+        } else if ((key == MV_KEY_SOFT1 || key == MV_KEY_SOFT2) && g_cwd[0] != '\0') {
+            /* Inside a folder both soft keys go up one level (left = Back);
+             * LSOFT switches to USB mode only at the root. */
+            cwd_up();
+            out_str("[stage2] up ");
+            out_str(g_cwd[0] != '\0' ? g_cwd : "/");
+            out_str("\r\n");
+            refresh_dir();
+            launcher_draw(0);
         } else if (key == MV_KEY_OK && g_menu_count > 0) {
             if (g_menu[g_menu_sel].is_dir) {
                 if (cwd_down(g_menu[g_menu_sel].short_name)) {
+                    out_str("[stage2] cd ");
+                    out_str(g_cwd);
+                    out_str("\r\n");
                     refresh_dir();
                     launcher_draw(0);
                 }

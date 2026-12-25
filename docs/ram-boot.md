@@ -223,3 +223,15 @@ chip id, `write16`/`write32`, `send_da` с контрольной суммой, 
 - Тесты: `pytest` 18 passed (ABI v1.2, `lcd_framebuffer`, прямой пиксель), `test_fat_smoke.py` OK.
 - На реальном телефоне обновлённый `loader_shell.bin` (Thumb + подпапки + LFN) ещё не запускался —
   ждём проверки пользователя.
+
+### Лаунчер на телефоне: Thumb-stage2, LFN, подпапки (25.12.2026)
+
+- Пользователь запустил `loader_shell.bin` (13 864 б, Thumb C-код): **работает** — лог дошёл до
+  `entries: 5`, `open /paint.elf`, `[paint] exit`, `rc = 0`; Thumb-венеер `__stage2_main_from_arm`
+  и смешанный ARM/Thumb-линк корректны на MT6261D.
+- Найдена UX-проблема: из подпапки нельзя было выйти левой софт-клавишей — `LSOFT` из любого места
+  включал USB-режим, «наверх» была только `RSOFT`. Исправлено: внутри папки **обе** софт-клавиши
+  (`LSOFT`/`RSOFT`) поднимают на уровень выше, `LSOFT` = USB-режим только в корне. Подсказка внизу:
+  `LSOFT/RSOFT=UP OK=RUN` в папке, `UP/DN OK=RUN LSOFT=USB` в корне.
+- В лог добавлены `[stage2] cd <path>` и `[stage2] up <path>` для диагностики навигации.
+- `loader_shell.bin`: 13 948 б (0x367C), `_ebss=0x70009FC0`, стек stage2 4144 б; тесты 18 passed.
