@@ -99,9 +99,36 @@ static const keydef_t g_keys[] = {
     { 1,  9, "5" }, { 4,  6, "6" }, { 2, 11, "7" }, { 1, 12, "8" }, { 4,  9, "9" },
     { 1, 15, "*" }, { 3, 13, "#" },
     { 2, 14, "UP" }, { 3,  4, "DOWN" }, { 3, 10, "LEFT" }, { 3,  1, "RIGHT" },
-    { 3,  7, "OK" }, { 4, 12, "LSOFT" }, { 5,  5, "RSOFT" }, { 5,  2, "M5.2?" },
+    { 3,  7, "OK" }, { 4, 12, "LSOFT" }, { 5,  5, "RSOFT" }, { 5,  2, "GREEN" },
 };
 #define KEY_COUNT (sizeof(g_keys) / sizeof(g_keys[0]))
+
+/* Extra keypad-block registers watched for changes (the red/end key was not
+ * seen in MEM1..MEM5): 0xA00D0018, 1C, 20, 24, 28.  Any changed bit is shown
+ * as "R18.<bit>", "R24.<bit>" ... together with old/new values in the log. */
+static const uint32_t g_extra_addr[5] = {
+    0xA00D0018u, 0xA00D001Cu, 0xA00D0020u, 0xA00D0024u, 0xA00D0028u
+};
+static const char *const g_extra_name[5] = { "R18", "R1C", "R20", "R24", "R28" };
+
+static const char *name_for_extra(int idx, int bit)
+{
+    static char ebuf[10];
+    char *p = ebuf;
+    const char *s = g_extra_name[idx];
+    while (*s != '\0') {
+        *p++ = *s++;
+    }
+    *p++ = '.';
+    if (bit >= 10) {
+        *p++ = (char)('0' + bit / 10);
+        *p++ = (char)('0' + bit % 10);
+    } else {
+        *p++ = (char)('0' + bit);
+    }
+    *p = '\0';
+    return ebuf;
+}
 
 #define HISTORY 5
 static char g_hist[HISTORY][8];
@@ -209,6 +236,7 @@ void stage2_main(void)
 {
     uint32_t prev[5];
     uint32_t mem[5];
+    uint32_t prev_extra[5];
     int count = 0;
     int sec, tick;
     const char *last = 0;
@@ -226,8 +254,12 @@ void stage2_main(void)
     GPIO_MODE_0C10 = 0x11111100u;
     GPIO_MODE_0C20 = 0x11111111u;
 
-    for (sec = 0; sec < 5; sec++) prev[sec] = ~KP_MEM(sec + 1);   /* pressed = bit 0 */
-    draw_screen(0, 0, total_sec, (const uint32_t *)prev);   /* show raw idle state */
+    for (sec = 0; sec < 5; sec++) {
+        prev[sec] = ~KP_MEM(sec + 1);                         /* pressed = bit 0 */
+        prev_extra[sec] = *(volatile uint32_t *)g_extra_addr[sec];
+    }
+    for (sec = 0; sec < 5; sec++) mem[sec] = prev[sec];
+    draw_screen(0, 0, total_sec, (const uint32_t *)mem);      /* show raw idle state */
 
     for (sec = 0; sec < total_sec; sec++) {
         for (tick = 0; tick < 100; tick++) {      /* 100 x 10 ms = 1 s */
@@ -257,6 +289,31 @@ void stage2_main(void)
                 }
             }
             for (r = 0; r < 5; r++) prev[r] = mem[r];
+
+            /* watch the extra keypad-block registers for any bit change */
+            for (r = 0; r < 5; r++) {
+                uint32_t cur = *(volatile uint32_t *)g_extra_addr[r];
+                uint32_t diff = cur ^ prev_extra[r];
+                if (diff != 0u) {
+                    int b;
+                    for (b = 0; b < 32; b++) {
+                        if ((diff & (1u << b)) != 0u) {
+                            const char *nm = name_for_extra(r, b);
+                            int k;
+                            for (k = 0; k < 8; k++) last_copy[k] = 0;
+                            for (k = 0; k < 7 && nm[k] != '\0'; k++) last_copy[k] = nm[k];
+                            last = last_copy;
+                            count++;
+                            push_hist(last_copy);
+                            out_str("[keydisp] extra ");
+                            out_str(last_copy);
+                            out_str("\r\n");
+                            changed = 1;
+                        }
+                    }
+                    prev_extra[r] = cur;
+                }
+            }
             if (changed) {
                 draw_screen(last, count, total_sec - sec, (const uint32_t *)mem);
             }
