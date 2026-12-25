@@ -680,6 +680,10 @@ void stage2_main(void)
 
     out_str("[stage2] LCD ST7789V init (4-wire, pins 45..49) ...\r\n");
     lcd_x10i_init();
+    /* Paint GRAM black before the backlight turns on: uninitialised ST7789
+     * GRAM otherwise flashes as colour noise. */
+    lcd_x10i_clear(0x0000u);
+    lcd_x10i_flush_all();
     lcd_x10i_backlight(0, 7);
     lcd_x10i_backlight(1, 7);
     out_str("[stage2] LCD ready, framebuffer @");
