@@ -70,6 +70,17 @@
 /* SIF0_TIMING (0xA045001C): CSS=1 CSH=1 RD_1ST=7 RD_2ND=7 WR_1ST=1 WR_2ND=1 */
 #define SIF0_TIMING_X10I    0x00117711u
 
+/* Diagnostic: LCD pin group (default 45..48 from ALTROM/linux-mt6261).
+ * X10i uses 4-wire serial (ROM 0x100393EA clears 3WIRE), which may need an
+ * extra D/C pad next to the four known ones - override with
+ *   -D LCD_X10I_PIN_LO=44 -D LCD_X10I_PIN_HI=49  (or a wider range). */
+#ifndef LCD_X10I_PIN_LO
+#define LCD_X10I_PIN_LO 45u
+#endif
+#ifndef LCD_X10I_PIN_HI
+#define LCD_X10I_PIN_HI 48u
+#endif
+
 /* ---- compile-time diagnostics (override with -D... if the screen is dark) */
 #ifndef LCD_X10I_SIF_3WIRE
 #define LCD_X10I_SIF_3WIRE  0   /* 0 = 4-wire (X10i ROM), 1 = 3-wire (ALTROM) */
@@ -177,7 +188,7 @@ static void lcd_hw_init(void)
 
     /* 1. LCD pins 45..48 (reset, CS, clock, data) -> LCD interface mode.
      *    MT6261 pin table from ALTROM/linux-mt6261 (same SoC). */
-    for (p = 45u; p <= 48u; p++) {
+    for (p = LCD_X10I_PIN_LO; p <= LCD_X10I_PIN_HI; p++) {
         lcd_pin_mode(p, 1u);
     }
 
