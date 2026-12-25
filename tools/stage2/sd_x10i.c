@@ -55,7 +55,7 @@
 #define DT_SINGLE (1u << 11)
 
 #define SCLK_SLOW 80u     /* identification clock (~300 kHz at the PLL clock) */
-#define SCLK_FAST 2u      /* after CMD7 (was 4; 2 = twice the transfer clock) */
+#define SCLK_FAST 1u      /* after CMD7 (2 gave ~107 KB/s, 1 = fastest divider) */
 #define ACMD41_MAX 1000u
 
 static int g_ccs;         /* CCS from ACMD41 OCR: 1 = SDHC/SDXC block addressing */
