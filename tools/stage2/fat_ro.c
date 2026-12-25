@@ -801,12 +801,14 @@ int fat_seek(fat_file_t *f, uint32_t pos)
     if (pos >= f->size) {
         return FAT_OK;
     }
-    if (pos < f->clus_base || (pos - f->clus_base) >= clus_bytes) {
-        f->cur_clus = f->first_clus;
-        f->clus_base = 0;
-        if (f->cur_clus < 2u) {
-            return FAT_E_IO;
-        }
+    /*
+     * Fast path: seek forward from the current cluster.  WAD loaders walk a
+     * 4 MB file in ascending lump order; restarting the chain walk from the
+     * first cluster for every lump made FAT32 (4 KiB clusters, ~1000 links)
+     * take thousands of SD reads per seek.  Walking forward from the cached
+     * cluster keeps the total chain traversal linear over the whole file.
+     */
+    if (pos >= f->clus_base && f->cur_clus >= 2u) {
         while ((pos - f->clus_base) >= clus_bytes) {
             uint32_t next;
             int r = fat_get(f->cur_clus, &next);
@@ -819,6 +821,25 @@ int fat_seek(fat_file_t *f, uint32_t pos)
             if (++steps > g_vol.clusters) {
                 return FAT_E_IO;
             }
+        }
+        return FAT_OK;
+    }
+    f->cur_clus = f->first_clus;
+    f->clus_base = 0;
+    if (f->cur_clus < 2u) {
+        return FAT_E_IO;
+    }
+    while ((pos - f->clus_base) >= clus_bytes) {
+        uint32_t next;
+        int r = fat_get(f->cur_clus, &next);
+
+        if (r <= 0) {
+            return FAT_E_IO;
+        }
+        f->cur_clus = next;
+        f->clus_base += clus_bytes;
+        if (++steps > g_vol.clusters) {
+            return FAT_E_IO;
         }
     }
     return FAT_OK;

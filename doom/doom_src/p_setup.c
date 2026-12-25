@@ -705,9 +705,13 @@ P_SetupLevel
 //
 void P_Init (void)
 {
+    printf ("P_Init: switch list...\n");
     P_InitSwitchList ();
+    printf ("P_Init: pic anims...\n");
     P_InitPicAnims ();
+    printf ("P_Init: sprites...\n");
     R_InitSprites (sprnames);
+    printf ("P_Init: done\n");
 }
 
 
