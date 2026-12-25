@@ -1,4 +1,4 @@
-﻿/*
+/*
  * loader_shell.c - phone stage2: PSRAM bring-up + ELF loader over USB.
  *
  * Loaded by usb_loader_fernly.bin at 0x70006000 (SRAM).  Sequence:
@@ -339,30 +339,34 @@ static int32_t p_key_poll(void *u)
 static uint32_t p_millis(void *u)  { (void)u; return g_ticks; }
 
 /* ====================================================================== */
-/* SD launcher: list *.ELF from the microSD root, choose with UP/DOWN,    */
-/* OK = load + run through mv_loader_exec, LSOFT = leave to USB mode.     */
+/* SD launcher: browse folders and *.ELF on microSD.  UP/DOWN select,     */
+/* OK = open folder / run ELF, RSOFT = up one folder, LSOFT = USB mode.   */
 /* ====================================================================== */
 #define MENU_MAX 24
+#define MENU_VISIBLE 10
 
 typedef struct {
-    char     name[13];
+    char     short_name[13];   /* 8.3 name used for fat_open()              */
+    char     disp[32];         /* shown name (LFN, else 8.3; dirs get '/')  */
     uint32_t size;
+    uint8_t  is_dir;
 } menu_item_t;
 
-/* The menu table lives in PSRAM (0x1000..) to keep stage2 BSS small. */
+/* Menu table and current path live in PSRAM to keep stage2 BSS small. */
 #define MENU_BUF_ADDR 0x00001000u
+#define CWD_BUF_ADDR  0x00001600u
 
 static menu_item_t *const g_menu = (menu_item_t *)MENU_BUF_ADDR;
+static char *const g_cwd = (char *)CWD_BUF_ADDR;
 static int g_menu_count;
 static int g_menu_sel;
+static fat_file_t g_app_file;
+static int g_app_file_open;
 
 static int name_ends_with_elf(const char *n)
 {
-    int len = 0;
+    int len = slen(n);
 
-    while (n[len] != '\0') {
-        len++;
-    }
     if (len < 4) {
         return 0;
     }
@@ -373,66 +377,148 @@ static int name_ends_with_elf(const char *n)
            (n[3] == 'F' || n[3] == 'f');
 }
 
+static void set_disp(menu_item_t *m, const fat_entry_t *e)
+{
+    const char *s = (e->long_name[0] != '\0') ? e->long_name : e->name;
+    int i = 0;
+
+    while (i < 30 && s[i] != '\0') {
+        m->disp[i] = s[i];
+        i++;
+    }
+    if ((e->attr & FAT_ATTR_DIR) != 0u && i < 31) {
+        m->disp[i++] = '/';
+    }
+    m->disp[i] = '\0';
+}
+
 static int menu_collect_cb(const fat_entry_t *e, void *user)
 {
     int i;
+    uint8_t is_dir;
+    menu_item_t *m;
 
     (void)user;
-    if ((e->attr & FAT_ATTR_DIR) != 0u || !name_ends_with_elf(e->name)) {
+    if ((e->attr & (FAT_ATTR_HIDDEN | FAT_ATTR_SYS)) != 0u) {
+        return 0;                                   /* keep system folders out */
+    }
+    is_dir = ((e->attr & FAT_ATTR_DIR) != 0u) ? 1u : 0u;
+    if (!is_dir && !name_ends_with_elf(e->name) && !name_ends_with_elf(e->long_name)) {
         return 0;
     }
     if (g_menu_count >= MENU_MAX) {
         return 1;                                   /* stop scanning */
     }
+    m = &g_menu[g_menu_count];
     for (i = 0; i < 12 && e->name[i] != '\0'; i++) {
-        g_menu[g_menu_count].name[i] = e->name[i];
+        m->short_name[i] = e->name[i];
     }
-    g_menu[g_menu_count].name[i] = '\0';
-    g_menu[g_menu_count].size = e->size;
+    m->short_name[i] = '\0';
+    set_disp(m, e);
+    m->size = e->size;
+    m->is_dir = is_dir;
     g_menu_count++;
     return 0;
 }
 
+static void refresh_dir(void)
+{
+    g_menu_count = 0;
+    g_menu_sel = 0;
+    (void)fat_list_dir(g_cwd[0] != '\0' ? g_cwd : "/", menu_collect_cb, 0);
+}
+
+static void cwd_up(void)
+{
+    int n = slen(g_cwd);
+
+    while (n > 0 && g_cwd[n - 1] != '/') {
+        n--;
+    }
+    g_cwd[n > 0 ? n - 1 : 0] = '\0';
+}
+
+static int cwd_down(const char *name)
+{
+    int n = slen(g_cwd);
+    int m = slen(name);
+    int i;
+
+    if (n + 1 + m >= 63) {
+        return 0;
+    }
+    g_cwd[n++] = '/';
+    for (i = 0; i < m; i++) {
+        g_cwd[n++] = name[i];
+    }
+    g_cwd[n] = '\0';
+    return 1;
+}
+
+static char *build_item_path(char *out, const char *name)
+{
+    const char *d = g_cwd;
+    char *p = out;
+
+    while (*d != '\0') {
+        *p++ = *d++;
+    }
+    *p++ = '/';
+    while (*name != '\0') {
+        *p++ = *name++;
+    }
+    *p = '\0';
+    return out;
+}
+
 static void launcher_draw(const char *status)
 {
-    int i, first, visible = 11;
+    int i, first;
 
     lcd_x10i_clear(0x0000u);
-    lcd_x10i_fill_rect(0, 0, 240, 22, 0x001Fu);
-    lcd_x10i_draw_text(6, 7, 1, "X10i ELF LOADER  (SD)", 0xFFFFu, 0x001Fu);
+    lcd_x10i_fill_rect(0, 0, 240, 20, 0x001Fu);
+    lcd_x10i_draw_text(6, 6, 1, "X10i ELF LOADER (SD)", 0xFFFFu, 0x001Fu);
+    lcd_x10i_draw_text(6, 26, 1, g_cwd[0] != '\0' ? g_cwd : "/", 0x07FFu, 0x0000u);
 
     if (g_menu_count == 0) {
-        lcd_x10i_draw_text(16, 70, 1, "No .ELF files on SD root", 0xFFFFu, 0x0000u);
+        lcd_x10i_draw_text(10, 64, 1, g_cwd[0] != '\0' ? "Empty folder" : "No .ELF files on SD root",
+                           0xFFFFu, 0x0000u);
     } else {
-        first = g_menu_sel - visible / 2;
-        if (first > g_menu_count - visible) {
-            first = g_menu_count - visible;
+        first = g_menu_sel - MENU_VISIBLE / 2;
+        if (first > g_menu_count - MENU_VISIBLE) {
+            first = g_menu_count - MENU_VISIBLE;
         }
         if (first < 0) {
             first = 0;
         }
-        for (i = first; i < g_menu_count && i < first + visible; i++) {
-            int y = 34 + (i - first) * 24;
+        for (i = first; i < g_menu_count && i < first + MENU_VISIBLE; i++) {
+            int y = 42 + (i - first) * 23;
             uint16_t bg = (i == g_menu_sel) ? 0x001Fu : 0x0000u;
+            uint16_t fg = (g_menu[i].is_dir && i != g_menu_sel) ? 0x07FFu : 0xFFFFu;
+
             if (i == g_menu_sel) {
                 lcd_x10i_fill_rect(4, y - 3, 232, 18, 0x001Fu);
             }
-            lcd_x10i_draw_text(10, y + 2, 1, g_menu[i].name, 0xFFFFu, bg);
+            lcd_x10i_draw_text(10, y + 1, 1, g_menu[i].disp, fg, bg);
         }
-        /* selected file size in decimal */
-        {
+        if (g_menu[g_menu_sel].is_dir) {
+            lcd_x10i_draw_text(10, 280, 1, "<DIR>", 0x07E0u, 0x0000u);
+        } else {
+            /* selected file size in decimal */
             char line[24];
             char *p = line;
             const char *s = "size: ";
             uint32_t v = g_menu[g_menu_sel].size;
             char tmp[11];
             int k = 0;
+
             while (*s != '\0') {
                 *p++ = *s++;
             }
             do {
                 uint32_t r = v;
                 uint32_t q = 0;
+
                 while (r >= 10u) { r -= 10u; q++; }
                 tmp[k++] = (char)('0' + r);
                 v = q;
@@ -448,40 +534,92 @@ static void launcher_draw(const char *status)
     }
 
     lcd_x10i_fill_rect(0, 300, 240, 20, 0x001Fu);
-    lcd_x10i_draw_text(6, 307, 1, status != 0 ? status : "UP/DN OK=RUN LSOFT=USB", 0xFFFFu, 0x001Fu);
+    if (status == 0) {
+        status = (g_cwd[0] != '\0') ? "OK=RUN RSOFT=UP LSOFT=USB" : "UP/DN OK=RUN LSOFT=USB";
+    }
+    lcd_x10i_draw_text(6, 306, 1, status, 0xFFFFu, 0x001Fu);
     lcd_x10i_flush_all();
 }
 
+static void launcher_run_file(const mv_exec_config_t *cfg, const menu_item_t *it)
+{
+    char path[80];
+    fat_file_t f;
+    uint32_t sz = it->size;
+    int rc;
+
+    build_item_path(path, it->short_name);
+    out_str("[stage2] open ");
+    out_str(path);
+    out_str("\r\n");
+    launcher_draw("LOADING ...");
+    rc = fat_open(path, &f);
+    if (rc == FAT_OK && sz != 0u && sz <= ELF_BUF_MAX) {
+        rc = fat_read(&f, (void *)ELF_BUF, sz);
+        if (rc == (int)sz) {
+            g_fills = 0;
+            g_pixels = 0;
+            out_str("[stage2] running mv_loader_exec ...\r\n");
+            g_app_file_open = 0;
+            rc = mv_loader_exec((const void *)ELF_BUF, sz, cfg, 0);
+            g_app_file_open = 0;
+            out_str("[stage2] mv_loader_exec rc = ");
+            if (rc < 0) {
+                out_str("-");
+                out_dec((uint32_t)(-rc));
+                out_str(" (");
+                out_str(mv_loader_strerror(rc));
+                out_str(")");
+            } else {
+                out_dec((uint32_t)rc);
+            }
+            out_str("\r\n");
+            if (rc < 0) {
+                launcher_draw("LOADER ERROR - see USB log");
+                lcd_x10i_delay_ms(1500u);
+            }
+            return;                                 /* menu drawn immediately */
+        }
+        out_str("[stage2] fat_read failed rc = ");
+        out_dec((uint32_t)(rc < 0 ? -rc : rc));
+        out_str("\r\n");
+        launcher_draw("READ ERROR - see USB log");
+        lcd_x10i_delay_ms(1500u);
+        return;
+    }
+    out_str("[stage2] fat_open/size failed rc = ");
+    out_dec((uint32_t)(rc < 0 ? -rc : rc));
+    out_str("\r\n");
+    launcher_draw("OPEN ERROR - see USB log");
+    lcd_x10i_delay_ms(1500u);
+}
+
 /* Returns only when the user presses LSOFT (switch to USB upload mode) or
- * when there is no usable SD/menu (then USB mode starts right away). */
+ * when the card has no usable entries at all (then USB mode starts). */
 static void sd_launcher(const mv_exec_config_t *cfg)
 {
     int key;
     int rc;
 
-    out_str("[stage2] mounting microSD (FAT read-only) ...\r\n");
+    out_str("[stage2] mount microSD ...\r\n");
+    g_cwd[0] = '\0';
+    g_menu_count = 0;
+    g_menu_sel = 0;
     rc = fat_mount();
     if (rc != FAT_OK) {
-        out_str("[stage2] SD/FAT mount failed rc=");
+        out_str("[stage2] SD mount failed rc=");
         out_dec((uint32_t)(-rc));
         out_str(" -> USB upload mode\r\n");
         /* Clean screen: uninitialised ST7789 GRAM looks like colour noise. */
-        g_menu_count = 0;
-        g_menu_sel = 0;
         launcher_draw("USB upload mode");
         return;
     }
-    out_str("[stage2] SD/FAT mounted; scanning root for *.ELF ...\r\n");
-    g_menu_count = 0;
-    g_menu_sel = 0;
-    if (fat_list_dir("/", menu_collect_cb, 0) != FAT_OK) {
-        (void)fat_list_dir("", menu_collect_cb, 0);
-    }
-    out_str("[stage2] ELF files found: ");
+    refresh_dir();
+    out_str("[stage2] entries: ");
     out_dec((uint32_t)g_menu_count);
     out_str("\r\n");
     if (g_menu_count == 0) {
-        out_str("[stage2] no .ELF in SD root -> USB upload mode\r\n");
+        out_str("[stage2] nothing on SD -> USB upload mode\r\n");
         launcher_draw("USB upload mode");
         return;
     }
@@ -493,72 +631,35 @@ static void sd_launcher(const mv_exec_config_t *cfg)
             lcd_x10i_delay_ms(5u);
             continue;
         }
-        if (key == MV_KEY_UP && g_menu_sel > 0) {
-            g_menu_sel--;
-            launcher_draw(0);
-        } else if (key == MV_KEY_DOWN && g_menu_sel < g_menu_count - 1) {
-            g_menu_sel++;
-            launcher_draw(0);
-        } else if (key == MV_KEY_SOFT1) {
-            out_str("[stage2] LSOFT: switching to USB upload mode\r\n");
+        if (key == MV_KEY_SOFT1) {
+            out_str("[stage2] LSOFT: USB mode\r\n");
             return;
-        } else if (key == MV_KEY_OK) {
-            char path[20];
-            char *q = path;
-            const char *nm = g_menu[g_menu_sel].name;
-            fat_file_t f;
-            uint32_t sz = g_menu[g_menu_sel].size;
-
-            *q++ = '/';
-            while (*nm != '\0') {
-                *q++ = *nm++;
+        }
+        if (key == MV_KEY_UP) {
+            if (g_menu_sel > 0) {
+                g_menu_sel--;
+                launcher_draw(0);
             }
-            *q = '\0';
-            out_str("[stage2] open ");
-            out_str(path);
-            out_str("\r\n");
-            launcher_draw("LOADING ...");
-            rc = fat_open(path, &f);
-            if (rc != FAT_OK) {
-                rc = fat_open(path + 1, &f);
+        } else if (key == MV_KEY_DOWN) {
+            if (g_menu_sel < g_menu_count - 1) {
+                g_menu_sel++;
+                launcher_draw(0);
             }
-            if (rc == FAT_OK && sz != 0u && sz <= ELF_BUF_MAX) {
-                rc = fat_read(&f, (void *)ELF_BUF, sz);
-                if (rc == (int)sz) {
-                    g_fills = 0;
-                    g_pixels = 0;
-                    out_str("[stage2] running mv_loader_exec ...\r\n");
-                    rc = mv_loader_exec((const void *)ELF_BUF, sz, cfg, 0);
-                    out_str("[stage2] mv_loader_exec rc = ");
-                    if (rc < 0) {
-                        out_str("-");
-                        out_dec((uint32_t)(-rc));
-                        out_str(" (");
-                        out_str(mv_loader_strerror(rc));
-                        out_str(")");
-                    } else {
-                        out_dec((uint32_t)rc);
-                    }
-                    out_str("\r\n");
-                    if (rc < 0) {
-                        launcher_draw("LOADER ERROR - see USB log");
-                        lcd_x10i_delay_ms(1500u);
-                    }
-                    launcher_draw(0);        /* back to the menu immediately */
-                } else {
-                    out_str("[stage2] fat_read failed rc = ");
-                    out_dec((uint32_t)(rc < 0 ? -rc : rc));
-                    out_str("\r\n");
-                    launcher_draw("READ ERROR - see USB log");
-                    lcd_x10i_delay_ms(1500u);
+        } else if (key == MV_KEY_SOFT2) {
+            if (g_cwd[0] != '\0') {
+                cwd_up();
+                refresh_dir();
+                launcher_draw(0);
+            }
+        } else if (key == MV_KEY_OK && g_menu_count > 0) {
+            if (g_menu[g_menu_sel].is_dir) {
+                if (cwd_down(g_menu[g_menu_sel].short_name)) {
+                    refresh_dir();
                     launcher_draw(0);
                 }
             } else {
-                out_str("[stage2] fat_open/size failed rc = ");
-                out_dec((uint32_t)(rc < 0 ? -rc : rc));
-                out_str("\r\n");
-                launcher_draw("OPEN ERROR - see USB log");
-                lcd_x10i_delay_ms(1500u);
+                launcher_run_file(cfg, &g_menu[g_menu_sel]);
+                refresh_dir();
                 launcher_draw(0);
             }
         }
@@ -575,76 +676,78 @@ static void p_delay_ms(void *u, uint32_t ms)
     }
 }
 
-static const char fake_data[8] = { 'H', 'E', 'L', 'L', 'O', '-', 'F', 'S' };
-static uint32_t fake_pos;
-
-static void p_lcd_flush(void *u)
-{
-    (void)u;
-    lcd_x10i_flush_all();
-}
-
-static int streq(const char *a, const char *b)
-{
-    while (*a != '\0' && *a == *b) {
-        a++;
-        b++;
-    }
-    return *a == *b;
-}
-
+/* ---- application file API backed by the read-only FAT driver ----------
+ * One open read-only file at a time (enough for config/WAD streaming and
+ * for any single-file app).  Handles are 1 (open) or -1; g_app_file and
+ * g_app_file_open are declared with the launcher above. */
 static int32_t p_file_open(void *u, const char *p, uint32_t flags)
 {
+    int r;
+
     (void)u;
-    (void)flags;
-    if (p == 0 || !streq(p, "/test.txt")) {
+    if (p == 0 || g_app_file_open || flags == 0u ||
+        (flags & ~MV_OPEN_READ) != 0u || (flags & MV_OPEN_READ) == 0u) {
         return -1;
     }
-    fake_pos = 0;
-    return 7;
+    r = fat_open(p, &g_app_file);
+    if (r != FAT_OK) {
+        return -1;
+    }
+    g_app_file_open = 1;
+    return 1;
 }
 
 static int32_t p_file_read(void *u, int32_t fd, void *buf, uint32_t len)
 {
-    uint8_t *d = (uint8_t *)buf;
-    uint32_t n = 0;
+    int r;
 
     (void)u;
-    if (fd != 7 || buf == 0) {
+    if (fd != 1 || !g_app_file_open || buf == 0) {
         return -1;
     }
-    while (n < len && fake_pos < 8u) {
-        d[n++] = (uint8_t)fake_data[fake_pos++];
-    }
-    return (int32_t)n;
+    r = fat_read(&g_app_file, buf, len);
+    return (r < 0) ? -1 : r;
 }
 
 static int32_t p_file_write(void *u, int32_t fd, const void *buf, uint32_t len)
 {
     (void)u; (void)fd; (void)buf; (void)len;
-    return -1;
+    return -1;                              /* SD is mounted read-only */
 }
 
 static int32_t p_file_seek(void *u, int32_t fd, int32_t off, uint32_t whence)
 {
-    int32_t base;
+    int32_t base, pos;
 
     (void)u;
-    if (fd != 7) {
+    if (fd != 1 || !g_app_file_open) {
         return -1;
     }
-    base = (whence == MV_SEEK_SET) ? 0 : (whence == MV_SEEK_CUR) ? (int32_t)fake_pos : 8;
-    if (base + off < 0 || base + off > 8) {
+    base = (whence == MV_SEEK_SET) ? 0 :
+           (whence == MV_SEEK_CUR) ? (int32_t)g_app_file.pos :
+           (whence == MV_SEEK_END) ? (int32_t)g_app_file.size : 0;
+    if (whence != MV_SEEK_SET && whence != MV_SEEK_CUR && whence != MV_SEEK_END) {
         return -1;
     }
-    fake_pos = (uint32_t)(base + off);
-    return (int32_t)fake_pos;
+    pos = base + off;
+    if (pos < 0) {
+        return -1;
+    }
+    if (fat_seek(&g_app_file, (uint32_t)pos) != FAT_OK) {
+        return -1;
+    }
+    return pos;
 }
 
 static int32_t p_file_close(void *u, int32_t fd)
 {
     (void)u;
-    return fd == 7 ? 0 : -1;
+    if (fd != 1 || !g_app_file_open) {
+        return -1;
+    }
+    g_app_file_open = 0;
+    g_app_file.valid = 0;
+    return 0;
 }
 
 static void p_debug_write(void *u, const char *text, uint32_t len)
@@ -656,6 +759,18 @@ static void p_debug_write(void *u, const char *text, uint32_t len)
     }
 }
 
+static void p_lcd_flush(void *u)
+{
+    (void)u;
+    lcd_x10i_flush_all();
+}
+
+static uint16_t *p_lcd_framebuffer(void *u)
+{
+    (void)u;
+    return lcd_x10i_fb();
+}
+
 static void p_icache(void *u) { (void)u; }
 
 static const mv_platform_t g_plat = {
@@ -663,7 +778,7 @@ static const mv_platform_t g_plat = {
     p_lcd_width, p_lcd_height, p_fill,
     p_key_poll, p_millis, p_delay_ms,
     p_file_open, p_file_read, p_file_write, p_file_seek, p_file_close,
-    p_debug_write, p_icache, p_lcd_flush
+    p_debug_write, p_icache, p_lcd_flush, p_lcd_framebuffer
 };
 
 void stage2_main(void)

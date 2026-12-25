@@ -199,3 +199,27 @@ chip id, `write16`/`write32`, `send_da` с контрольной суммой, 
   `lcd_x10i_delay_ms(1500)` с экраном `APP DONE` в `sd_launcher`. Убрано: при успешном возврате
   меню рисуется сразу (`launcher_draw(0)`), пауза 1,5 с осталась только для `LOADER ERROR`.
 - `loader_shell.bin`: 17 288 б (`0x4388`), `_ebss=0x7000ACB0`, стек stage2 832 б; тесты 18 passed.
+
+### Лаунчер: подпапки, прокрутка, LFN; ABI v1.2; Thumb-stage2 (25.12.2026)
+
+- `SD-лаунчер`: `UP/DOWN` — выбор (10 видимых строк, прокрутка), `OK` — войти в папку или запустить
+  `*.ELF`, `RSOFT` — вверх на уровень, `LSOFT` — USB-режим. В списке папки (с `/` на конце, голубым)
+  и `.ELF`; скрытые/системные папки пропускаются; строка пути вверху, `<DIR>` / `size: N b` внизу.
+  После выхода из приложения меню рисуется сразу, без пауз.
+- `fat_ro`: поддержка VFAT LFN (`fat_entry_t.long_name[64]`), сборка LFN через границу сектора/кластера,
+  проверка sequence/checksum, битые LFN → 8.3; `fat_open()` ищет и по 8.3, и по длинному имени
+  (`long_name`, коммит субагента `1ee408d`, `tools/test_fat_smoke.py` — ALL SMOKE CHECKS PASSED).
+- **ABI v1.2** (`MV_ABI_VERSION = 0x00010002`, `sizeof(mv_api_t) = 88`): добавлена
+  `uint16_t *lcd_framebuffer(mv_api_t *api)` (offset 84) — прямой RGB565-буфер 240x320
+  (`0x003C0000` на телефоне); рисовать напрямую + `lcd_flush()`.
+- **Файловый API приложений** в `loader_shell` теперь настоящий: `file_open/read/seek/close` поверх
+  `fat_ro` (read-only, один файл, дескриптор 1; `file_write` → -1, `MV_OPEN_READ`; пути с LFN).
+- **stage2 переведён на Thumb-1** для C-кода (`-mthumb -Oz`; ARM оставлены `crt0_stage2.S` и
+  `mv_arch_arm.S`, линкер ставит венеер `__stage2_main_from_arm` с `bx`). Это сократило
+  `loader_shell.bin` с 17.3 КБ до **13 864 б (0x3628)**, `_ebss=0x70009F6C`, свободно под стек
+  **4228 б** до 0x7000AFF0 — появился запас под Doom-кирпичи и будущие функции.
+- Сборка stage2 компилирует объекты в ASCII-временный каталог (`%TEMP%\x10i_ls_obj`): lto1 не
+  открывает объектники по пути с кириллицей (баг GCC 15 на Windows).
+- Тесты: `pytest` 18 passed (ABI v1.2, `lcd_framebuffer`, прямой пиксель), `test_fat_smoke.py` OK.
+- На реальном телефоне обновлённый `loader_shell.bin` (Thumb + подпапки + LFN) ещё не запускался —
+  ждём проверки пользователя.

@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 #define MV_ABI_MAGIC    0x3141564Du /* "MV41", little-endian */
-#define MV_ABI_VERSION  0x00010001u /* major 1, minor 1 (added lcd_flush) */
+#define MV_ABI_VERSION  0x00010002u /* major 1, minor 2 (added lcd_framebuffer) */
 
 #define MV_LCD_WIDTH    240
 #define MV_LCD_HEIGHT   320
@@ -115,12 +115,18 @@ struct mv_api {
 
     /* Push the drawn framebuffer to the physical display (v1.1). */
     void     (*lcd_flush)(mv_api_t *api);                          /* 80  */
+
+    /* Direct RGB565 framebuffer (MV_LCD_WIDTH * MV_LCD_HEIGHT pixels,
+     * top-left origin, 480 bytes per row); NULL if unavailable (v1.2).
+     * Draw into it and call lcd_flush() to show the result. */
+    uint16_t *(*lcd_framebuffer)(mv_api_t *api);                   /* 84  */
 };
 
-/* sizeof(mv_api_t) == 84 on the 32-bit target. */
+/* sizeof(mv_api_t) == 88 on the 32-bit target. */
 #define MV_API_APP_EXIT_OFFSET 72u
 #define MV_API_LCD_FLUSH_OFFSET 80u
-#define MV_API_SIZE            84u
+#define MV_API_FRAMEBUFFER_OFFSET 84u
+#define MV_API_SIZE            88u
 
 /* Context passed in r0 to the ELF entry point. */
 struct mv_app_ctx {

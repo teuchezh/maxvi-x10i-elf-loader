@@ -4,8 +4,8 @@
 Compiles crt0_stage2.S + tools/stubs_src/sdlist.c + tools/stage2/sd_x10i.c +
 tools/stage2/fat_ro.c with the flat stage2 linker script and copies the binary
 to tools/stubs/sdlist.bin.  Checks:
-  - image <= 0x2800 bytes (it is loaded at 0x70006800, below 0x70009000);
-  - _ebss <= 0x700097F0, i.e. at least 2 KiB of stack left below 0x70009FF0.
+  - image <= 0x4200 bytes (loaded at 0x70006800; stage2 stack top is 0x7000AFF0);
+  - stack left below 0x7000AFF0 >= 2 KiB.
 
 Run on the phone (card inserted, host must read the output):
     python tools\\ram_boot.py COM16 --stub tools\\stubs\\usb_loader_hi.bin ^
@@ -23,9 +23,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "build", "sdlist")
 STUB_COPY = os.path.join(ROOT, "tools", "stubs", "sdlist.bin")
 STAGE2_BASE = 0x70006800
-STAGE2_LIMIT = 0x70009000          # start of the stack area
-STACK_TOP = 0x70009FF0
-MAX_SIZE = 0x2800                  # 10 KiB image
+STAGE2_LIMIT = 0x7000AFF0          # stack top used by crt0_stage2.S
+STACK_TOP = 0x7000AFF0
+MAX_SIZE = 0x4200                  # 16.5 KiB image (room for LFN-enabled FAT)
 MIN_STACK = 0x800                  # keep >= 2 KiB below STACK_TOP
 
 CFLAGS = [

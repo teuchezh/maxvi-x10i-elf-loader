@@ -24,10 +24,10 @@ MT6261D, ARM7EJ-S, 4 МиБ флеш, 4 МиБ PSRAM) с сохранением 
 | Вывод из RAM через BootROM | `usb_loader_fernly.bin` + `--stage2` | `Fernvale bootloader … >`, вторая ступень в `0x70006000` |
 | **ELF-загрузчик на телефоне** | `build/phone/stage2_app.bin` | `mv_loader_exec rc = 42`, `Hello X10i ELF!`, все сервисы ABI отработали, телефон сам перезагрузился |
 | **PSRAM + реальный LCD + клавиатура** | `build/phone/loader_shell.bin` | 4 МиБ PSRAM, ST7789V 240×320 (4-wire, pins 45..49), 20 клавиш (`MEM1..5`, карта подтверждена на экране), меню/подсветка/сброс кадра |
-| **microSD + FAT read-only** | `tools/stubs/sdlist.bin`, `loader_shell.bin` | SDSC/SDHC (CMD0/8/41/2/3/7/16/17), MBR + FAT16/32, чтение каталогов/файлов, список `*.ELF` в корне; `SD+FAT OK` на карте 4 ГБ |
-| **SD-лаунчер ELF** | `loader_shell.bin` + `HELLO.ELF` на карте | меню на экране → выбор стрелками/OK → запуск ELF с microSD (`rc = 42`, `Hello X10i ELF!`) → возврат в меню; LSOFT переключает в USB-режим |
-| **Демо-приложения SDK** | `build/phone/keys.elf`, `paint.elf` | интерактивный тест клавиатуры (`KEYS.ELF`) и рисование (`PAINT.ELF`); ABI v1.1 с `lcd_flush()` |
-| Тесты загрузчика на ПК | `pytest` (Unicorn ARM926) | 18 тестов: ARM/Thumb, ABI, heap, файлы, gfx + `lcd_flush`, демо-приложения, 30+ битых ELF, конфигурации |
+| **microSD + FAT read-only** | `tools/stubs/sdlist.bin`, `loader_shell.bin` | SDSC/SDHC (CMD0/8/41/2/3/7/16/17), MBR + FAT16/32, каталоги/файлы, 8.3 + VFAT LFN (`long_name[64]`, поиск по длинному имени), список файлов и папок |
+| **SD-лаунчер ELF** | `loader_shell.bin` + ELF на карте | меню на экране: папки (`OK` — войти, `RSOFT` — вверх) и `*.ELF`, длинные имена, прокрутка; `OK` — запуск ELF с microSD → возврат в меню; `LSOFT` — USB-режим |
+| **Демо-приложения SDK** | `build/phone/keys.elf`, `paint.elf` | интерактивный тест клавиатуры (`KEYS.ELF`) и рисование (`PAINT.ELF`); ABI v1.2 (`lcd_flush`, `lcd_framebuffer`, реальный файловый API поверх `fat_ro`) |
+| Тесты загрузчика на ПК | `pytest` (Unicorn ARM926) | 18 тестов: ARM/Thumb, ABI, heap, файлы, gfx, `lcd_flush`/`lcd_framebuffer`, демо-приложения, 30+ битых ELF, конфигурации; плюс `tools/test_fat_smoke.py` (FAT16/32 + LFN) |
 | Реверс прошивки | `docs/reverse/`, `tools/reverse/` | карта прошивки, калибровка адресов ALICE, разбор MRE/VXP, кандидаты API |
 
 ## Запуск на телефоне
@@ -75,12 +75,16 @@ python tools\ram_boot.py --selftest                # протокол BootROM б
 ```powershell
 python tools\build_phone_stage2.py      # loader_shell.bin + hello_app.elf
 python tools\build_demo_apps.py         # keys.elf + paint.elf
-# скопировать на microSD в корень: hello_app.elf -> HELLO.ELF, keys.elf -> KEYS.ELF, paint.elf -> PAINT.ELF
+# скопировать на microSD (можно в корень или в подпапки; длинные имена поддерживаются)
 python tools\ram_boot.py COM16 --stub tools\stubs\usb_loader_hi.bin --stage2 build\phone\loader_shell.bin --stage2-timeout 60
 ```
 
-Управление в меню: `UP/DOWN` — выбор, `OK` — запуск, `LSOFT` — переход в
-USB-режим (загрузка ELF с ПК). Демо-приложения и ABI v1.1 — `docs/sdk-apps.md`.
+Управление в меню: `UP/DOWN` — выбор (список прокручивается), `OK` — войти в
+папку или запустить `*.ELF`, `RSOFT` — подняться из папки на уровень выше,
+`LSOFT` — переход в USB-режим (загрузка ELF с ПК). В списке показываются
+папки (`/` на конце) и `*.ELF`; длинные имена (VFAT LFN) читаются и
+открываются, системные/скрытые папки не показываются. Демо-приложения и
+ABI v1.2 — `docs/sdk-apps.md`.
 
 ## Структура репозитория
 
@@ -122,9 +126,9 @@ BSD-2-Clause; `third_party/mtk_fw_tools` — GPL-3.0 (в загрузчик не
 
 ## Что дальше
 
-1. **Демо-приложения SDK** — `KEYS.ELF` и `PAINT.ELF` (готовы, ждут проверки на телефоне).
-2. **Лаунчер**: просмотр подпапок, прокрутка длинных списков, разбор LFN.
-3. **Красная клавиша** (отдельная линия питания/сброса, не в матрице keypad).
-4. **Интеграция в штатную ОС**: таблица меню/точек входа (динамический поиск
+1. **Порт Doom (FPDoom/linuxdoom)**: движок проверен на компилируемость под ARMv5TE; кирпичи готовы —
+   реальный файловый API приложений (чтение WAD с microSD) и `lcd_framebuffer()` в ABI v1.2.
+2. **Красная клавиша** (отдельная линия питания/сброса, не в матрице keypad).
+3. **Интеграция в штатную ОС**: таблица меню/точек входа (динамический поиск
    в RAM или расшифровка CATD), запуск загрузчика из файлового менеджера,
    возврат в меню без перезагрузки.

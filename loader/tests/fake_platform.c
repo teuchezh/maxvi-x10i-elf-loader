@@ -220,6 +220,12 @@ static void fp_lcd_flush(void *user)
     trace(EMU_OP_LCD_FLUSH, 0, 0, 0, 0, 0);
 }
 
+static uint16_t *fp_lcd_framebuffer(void *user)
+{
+    (void)user;
+    return g_emu.fb;
+}
+
 static void fp_icache_invalidate(void *user)
 {
     (void)user;
@@ -241,7 +247,8 @@ static const mv_platform_t g_fake_platform = {
     fp_file_close,
     fp_debug_write,
     fp_icache_invalidate,
-    fp_lcd_flush
+    fp_lcd_flush,
+    fp_lcd_framebuffer
 };
 
 /* --- test entry points called from Python through Unicorn ------------- */

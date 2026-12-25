@@ -250,6 +250,15 @@ static void api_lcd_flush(mv_api_t *api)
     }
 }
 
+static uint16_t *api_lcd_framebuffer(mv_api_t *api)
+{
+    (void)api;
+    if (!g_mv.active || g_mv.plat == 0 || g_mv.plat->lcd_framebuffer == 0) {
+        return 0;
+    }
+    return g_mv.plat->lcd_framebuffer(g_mv.plat->user);
+}
+
 static int32_t api_key_poll(mv_api_t *api)
 {
     (void)api;
@@ -353,6 +362,7 @@ static void fill_api(mv_api_t *api)
     api->app_exit       = api_app_exit;
     api->debug_write    = api_debug_write;
     api->lcd_flush      = api_lcd_flush;
+    api->lcd_framebuffer = api_lcd_framebuffer;
 }
 
 /* ------------------------------------------------------------------ */

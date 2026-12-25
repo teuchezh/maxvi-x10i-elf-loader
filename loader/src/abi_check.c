@@ -5,10 +5,11 @@
 #include "maxvi_abi.h"
 #include <stddef.h>
 
-_Static_assert(sizeof(mv_api_t) == 84, "mv_api_t size must stay 84 bytes");
+_Static_assert(sizeof(mv_api_t) == 88, "mv_api_t size must stay 88 bytes");
 _Static_assert(offsetof(mv_api_t, app_exit) == 72, "app_exit slot must stay at offset 72");
 _Static_assert(offsetof(mv_api_t, debug_write) == 76, "debug_write slot must stay at offset 76");
 _Static_assert(offsetof(mv_api_t, lcd_flush) == 80, "lcd_flush slot must stay at offset 80");
+_Static_assert(offsetof(mv_api_t, lcd_framebuffer) == 84, "lcd_framebuffer slot must stay at offset 84");
 _Static_assert(offsetof(mv_api_t, magic) == 0, "magic offset");
 _Static_assert(offsetof(mv_api_t, mem_alloc) == 12, "mem_alloc offset");
 _Static_assert(sizeof(mv_app_ctx_t) == 16, "mv_app_ctx_t size must stay 16 bytes");

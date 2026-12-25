@@ -1,10 +1,30 @@
-# Демо-приложения SDK и ABI v1.1 (`lcd_flush`)
+# Демо-приложения SDK, ABI v1.1/v1.2 и файловый API
+
+## ABI v1.2: прямой фреймбуфер и реальный файловый API
+
+`MV_ABI_VERSION = 0x00010002`, `sizeof(mv_api_t) = 88`.
+
+- `uint16_t *(*lcd_framebuffer)(mv_api_t *api)` (offset 84,
+  `MV_API_FRAMEBUFFER_OFFSET`) — указатель на RGB565-фреймбуфер
+  `240×320` (480 байт на строку, начало сверху-слева; в `loader_shell` это
+  `0x003C0000`). Приложение может рисовать в него напрямую и затем звать
+  `lcd_flush(api)`. Если платформа не предоставляет буфер — возвращается
+  `NULL`.
+- `loader_shell` теперь предоставляет приложению **настоящий файловый API**
+  поверх `fat_ro` (read-only): `file_open()` принимает путь к файлу на
+  microSD (8.3 или LFN, `"/DOOM1.WAD"` / `"EBOOK/TEXT.TXT"`), флаги — только
+  `MV_OPEN_READ`; `file_read/file_seek/file_close` работают как ожидается,
+  `file_write` возвращает `-1`. Одновременно открыт один файл (дескриптор 1);
+  перед запуском каждого приложения состояние сбрасывается. Это открывает
+  путь к чтению WAD-файлов Doom с карты.
+
+## Как устроены ABI v1.1 (`lcd_flush`) и демо
 
 ## Что нового в ABI
 
-`MV_ABI_VERSION = 0x00010001` (major 1, minor 1), `sizeof(mv_api_t) = 84`.
+`MV_ABI_VERSION` в v1.1 был `0x00010001`, `sizeof(mv_api_t) = 84` (в v1.2 — 88).
 
-В конец таблицы `mv_api_t` добавлена функция:
+В конец таблицы `mv_api_t` (в v1.1) добавлена функция:
 
 ```c
 void (*lcd_flush)(mv_api_t *api);   /* offset 80; MV_API_LCD_FLUSH_OFFSET */
@@ -16,7 +36,7 @@ void (*lcd_flush)(mv_api_t *api);   /* offset 80; MV_API_LCD_FLUSH_OFFSET */
   ST7789V (`lcd_x10i_flush_all()` на телефоне);
 - платформенный хук `mv_platform_t::lcd_flush` необязателен: если он NULL,
   вызов безопасно игнорируется (как в старых тестовых платформах);
-- `loader_shell` всё равно сбрасывает кадр после выхода приложения, так что
+- `lcd_x10i` всё равно сбрасывает кадр после выхода приложения, так что
   приложения, которые рисуют один раз и завершаются, могут `lcd_flush` не звать.
 
 Изменения затронули `loader/include/maxvi_abi.h`, `loader/include/mv_loader.h`,

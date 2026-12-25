@@ -42,7 +42,7 @@ APP_STACK_SIZE = 0x00040000
 
 CFLAGS = [
     "-march=armv5te", "-mfloat-abi=soft", "-mno-unaligned-access",
-    "-Os", "-ffreestanding", "-fno-builtin", "-fno-common",
+    "-Oz", "-ffreestanding", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
 ]
 
@@ -116,8 +116,20 @@ def normalize_empty_phdrs(blob):
 def build_loader_shell(gcc):
     elf = os.path.join(OUT, "loader_shell.elf")
     out = os.path.join(OUT, "loader_shell.bin")
-    srcs = [
+    # LTO's lto1 fails to reopen objects whose path contains non-ASCII
+    # characters (our repo path has Cyrillic), so keep the objects in a short
+    # ASCII temp directory.
+    import tempfile
+    objdir = os.path.join(tempfile.gettempdir(), "x10i_ls_obj")
+    os.makedirs(objdir, exist_ok=True)
+    # Assembly entry/trampoline must stay ARM (BootROM jumps to 0x70006800 in
+    # ARM state, and mv_arch_arm.S uses ARM mode switches); the C sources are
+    # built as Thumb-1 to save ~25% of the tight 18 KiB on-chip SRAM budget.
+    asm_srcs = [
         os.path.join(ROOT, "tools", "stage2", "crt0_stage2.S"),
+        os.path.join(LOADER, "src", "mv_arch_arm.S"),
+    ]
+    c_srcs = [
         os.path.join(ROOT, "tools", "stage2", "loader_shell.c"),
         os.path.join(ROOT, "tools", "stage2", "lcd_x10i.c"),
         os.path.join(ROOT, "tools", "stage2", "sd_x10i.c"),
@@ -128,19 +140,25 @@ def build_loader_shell(gcc):
         os.path.join(LOADER, "src", "mv_string.c"),
         os.path.join(LOADER, "src", "mv_font8x8.c"),
         os.path.join(LOADER, "src", "abi_check.c"),
-        os.path.join(LOADER, "src", "mv_arch_arm.S"),
     ]
-    run([gcc] + CFLAGS + ["-marm", "-flto", "-ffunction-sections", "-fdata-sections",
-                          "-Wno-array-bounds",      # GCC 15 quirk: pointers built from integer constants (g_fat/g_tmp)
-                          "-DSD_BUF_BASE=0x800u",    # SD/FAT scratch at PSRAM 0x800..0xFFF (not 0: avoids NULL-pointer warnings)
-                          "-I" + os.path.join(LOADER, "include"),
-                          "-I" + os.path.join(LOADER, "src"),
-                          "-I" + os.path.join(ROOT, "tools", "stage2"),
+    common = CFLAGS + ["-ffunction-sections", "-fdata-sections", "-flto",
+                       "-Wno-array-bounds",   # GCC 15 quirk: pointers built from integer constants (g_fat/g_tmp)
+                       "-DSD_BUF_BASE=0x800u",  # SD/FAT scratch at PSRAM 0x800..0xFFF
+                       "-I" + os.path.join(LOADER, "include"),
+                       "-I" + os.path.join(LOADER, "src"),
+                       "-I" + os.path.join(ROOT, "tools", "stage2")]
+    objs = []
+    for i, src in enumerate(asm_srcs + c_srcs):
+        obj = os.path.join(objdir, "%02d_%s.o" % (i, os.path.splitext(os.path.basename(src))[0]))
+        mode = "-marm" if src in asm_srcs else "-mthumb"
+        run([gcc] + common + [mode, "-c", src, "-o", obj])
+        objs.append(obj)
+    run([gcc] + CFLAGS + ["-mthumb", "-flto",
                           "-T", os.path.join(ROOT, "tools", "stage2", "stage2.ld"),
                           "-nostdlib", "-nostartfiles", "-Wl,--build-id=none",
-                          "-Wl,--gc-sections", "-flto",
+                          "-Wl,--gc-sections",
                           "-Wl,-Map=" + os.path.join(OUT, "loader_shell.map")]
-        + srcs + ["-lgcc", "-o", elf])
+        + objs + ["-lgcc", "-o", elf])
     run([tool(gcc, "arm-none-eabi-objcopy"), "-O", "binary", elf, out])
     syms = symbols(gcc, elf)
     size = os.path.getsize(out)
