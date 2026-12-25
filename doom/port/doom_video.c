@@ -21,6 +21,7 @@
  *
  * License: MIT (doom/port).
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "doom_port.h"
@@ -170,7 +171,11 @@ void app_scr_update(uint8_t *src, void *dest)
 /* Called once from I_InitGraphics(): start from a clean black panel. */
 void sys_start(void)
 {
-    x10i_log("doom: sys_start\n");
+    char line[48];
+
+    snprintf(line, sizeof(line), "doom: sys_start rotate=%d flipx=%d flipy=%d\n",
+             DOOM_ROTATE, DOOM_FLIP_X, DOOM_FLIP_Y);
+    x10i_log(line);
     if (framebuf != 0) {
         memset(framebuf, 0, (size_t)DST_W * DST_H * 2u);
     }
