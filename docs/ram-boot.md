@@ -338,3 +338,14 @@ chip id, `write16`/`write32`, `send_da` с контрольной суммой, 
   `doom: 10 frames present=N ms`). ABI-проверка в порте требует v1.3.
 - Тесты: `pytest` 20 passed (ABI v1.3, `hello` проверяет наличие `lcd_show_indexed`).
 - На телефоне эта сборка ещё не проверялась.
+
+### Doom: `-DUSE_ASM` + doomasm.S (fpdoom, Unlicense) (26.12.2026)
+
+- `lcd_show_indexed` из ABI v1.3 дал замер: **present=991 мс/10 кадров (~99 мс/кадр)**, весь кадр
+  **2148 мс/10 (~215 мс, ~4.6 FPS)** на титульнике; остаток ~115 мс/кадр — движок в PSRAM (`TITLEPIC`).
+- Подключён `doom/port/doomasm.S` (public domain, из fpdoom): `FixedMulAsm`, `FixedDivAsm`,
+  `R_DrawColumnAsm`, `R_DrawSpanAsm`, `R_DrawFuzzColumnAsm` и low-варианты; сборка с `-DUSE_ASM`
+  (`r_draw.h`/`m_fixed.h` переключают вызовы на asm). Файл собирается `-x assembler-with-cpp`.
+- `doom.elf`: 318 644 б (MD5 B8500FDD…); `pytest` 20 passed. `loader_shell.bin` без изменений (15 776 б).
+- Титульник asm не ускоряет (там `V_DrawPatch`), но игровой рендер должен стать быстрее — ждём проверки
+  уровня на телефоне.

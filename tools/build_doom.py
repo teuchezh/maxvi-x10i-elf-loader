@@ -79,9 +79,13 @@ COMMON = [
 ]
 
 DOOM_FLAGS = COMMON + [
-    "-std=gnu99", "-w",
+    "-std=gnu99", "-w", "-DUSE_ASM",
     "-DEMBEDDED=2", "-DNORMALUNIX", "-DLINUX", "-DNORANGECHECKING",
     "-I" + PORT, "-I" + DOOM_SRC, "-I" + os.path.join(ROOT, "loader", "include"),
+]
+ASM_FLAGS = [
+    "-march=armv5te", "-mfloat-abi=soft", "-marm",
+    "-x", "assembler-with-cpp",
 ]
 
 PORT_FLAGS = COMMON + [
@@ -118,6 +122,7 @@ def compile_all(gcc, objdir, extra_defs):
             for s in DOOM_SRCS]
     jobs += [(os.path.join(PORT, s), PORT_FLAGS + list(extra_defs),
               "port_" + os.path.splitext(s)[0]) for s in PORT_SRCS]
+    jobs.append((os.path.join(PORT, "doomasm.S"), ASM_FLAGS, "doom_asm"))
     jobs.append((SRC_CRT0, CRT0_FLAGS, "crt0"))
     for i, (src, flags, name) in enumerate(jobs):
         if not os.path.exists(src):
