@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include "mv_loader.h"
 #include "lcd_x10i.h"
+#include "fat_ro.h"
 
 #define BROM_USB_READ   0xFFF00B65u
 #define BROM_USB_WRITE  0xFFF00B7Fu
@@ -337,6 +338,227 @@ static int32_t p_key_poll(void *u)
 
 static uint32_t p_millis(void *u)  { (void)u; return g_ticks; }
 
+/* ====================================================================== */
+/* SD launcher: list *.ELF from the microSD root, choose with UP/DOWN,    */
+/* OK = load + run through mv_loader_exec, LSOFT = leave to USB mode.     */
+/* ====================================================================== */
+#define MENU_MAX 24
+
+typedef struct {
+    char     name[13];
+    uint32_t size;
+} menu_item_t;
+
+/* The menu table lives in PSRAM (0x1000..) to keep stage2 BSS small. */
+#define MENU_BUF_ADDR 0x00001000u
+
+static menu_item_t *const g_menu = (menu_item_t *)MENU_BUF_ADDR;
+static int g_menu_count;
+static int g_menu_sel;
+
+static int name_ends_with_elf(const char *n)
+{
+    int len = 0;
+
+    while (n[len] != '\0') {
+        len++;
+    }
+    if (len < 4) {
+        return 0;
+    }
+    n += len - 4;
+    return n[0] == '.' &&
+           (n[1] == 'E' || n[1] == 'e') &&
+           (n[2] == 'L' || n[2] == 'l') &&
+           (n[3] == 'F' || n[3] == 'f');
+}
+
+static int menu_collect_cb(const fat_entry_t *e, void *user)
+{
+    int i;
+
+    (void)user;
+    if ((e->attr & FAT_ATTR_DIR) != 0u || !name_ends_with_elf(e->name)) {
+        return 0;
+    }
+    if (g_menu_count >= MENU_MAX) {
+        return 1;                                   /* stop scanning */
+    }
+    for (i = 0; i < 12 && e->name[i] != '\0'; i++) {
+        g_menu[g_menu_count].name[i] = e->name[i];
+    }
+    g_menu[g_menu_count].name[i] = '\0';
+    g_menu[g_menu_count].size = e->size;
+    g_menu_count++;
+    return 0;
+}
+
+static void launcher_draw(const char *status)
+{
+    int i, first, visible = 11;
+
+    lcd_x10i_clear(0x0000u);
+    lcd_x10i_fill_rect(0, 0, 240, 22, 0x001Fu);
+    lcd_x10i_draw_text(6, 7, 1, "X10i ELF LOADER  (SD)", 0xFFFFu, 0x001Fu);
+
+    if (g_menu_count == 0) {
+        lcd_x10i_draw_text(16, 70, 1, "No .ELF files on SD root", 0xFFFFu, 0x0000u);
+    } else {
+        first = g_menu_sel - visible / 2;
+        if (first > g_menu_count - visible) {
+            first = g_menu_count - visible;
+        }
+        if (first < 0) {
+            first = 0;
+        }
+        for (i = first; i < g_menu_count && i < first + visible; i++) {
+            int y = 34 + (i - first) * 24;
+            uint16_t bg = (i == g_menu_sel) ? 0x001Fu : 0x0000u;
+            if (i == g_menu_sel) {
+                lcd_x10i_fill_rect(4, y - 3, 232, 18, 0x001Fu);
+            }
+            lcd_x10i_draw_text(10, y + 2, 1, g_menu[i].name, 0xFFFFu, bg);
+        }
+        /* selected file size in decimal */
+        {
+            char line[24];
+            char *p = line;
+            const char *s = "size: ";
+            uint32_t v = g_menu[g_menu_sel].size;
+            char tmp[11];
+            int k = 0;
+            while (*s != '\0') {
+                *p++ = *s++;
+            }
+            do {
+                uint32_t r = v;
+                uint32_t q = 0;
+                while (r >= 10u) { r -= 10u; q++; }
+                tmp[k++] = (char)('0' + r);
+                v = q;
+            } while (v != 0u && k < 10);
+            while (k > 0) {
+                *p++ = tmp[--k];
+            }
+            *p++ = ' ';
+            *p++ = 'b';
+            *p = '\0';
+            lcd_x10i_draw_text(10, 280, 1, line, 0x07E0u, 0x0000u);
+        }
+    }
+
+    lcd_x10i_fill_rect(0, 300, 240, 20, 0x001Fu);
+    lcd_x10i_draw_text(6, 307, 1, status != 0 ? status : "UP/DN OK=RUN LSOFT=USB", 0xFFFFu, 0x001Fu);
+    lcd_x10i_flush_all();
+}
+
+/* Returns only when the user presses LSOFT (switch to USB upload mode) or
+ * when there is no usable SD/menu (then USB mode starts right away). */
+static void sd_launcher(const mv_exec_config_t *cfg)
+{
+    int key;
+    int rc;
+
+    out_str("[stage2] mounting microSD (FAT read-only) ...\r\n");
+    rc = fat_mount();
+    if (rc != FAT_OK) {
+        out_str("[stage2] SD/FAT mount failed rc=");
+        out_dec((uint32_t)(-rc));
+        out_str(" -> USB upload mode\r\n");
+        return;
+    }
+    out_str("[stage2] SD/FAT mounted; scanning root for *.ELF ...\r\n");
+    g_menu_count = 0;
+    g_menu_sel = 0;
+    if (fat_list_dir("/", menu_collect_cb, 0) != FAT_OK) {
+        (void)fat_list_dir("", menu_collect_cb, 0);
+    }
+    out_str("[stage2] ELF files found: ");
+    out_dec((uint32_t)g_menu_count);
+    out_str("\r\n");
+    if (g_menu_count == 0) {
+        out_str("[stage2] no .ELF in SD root -> USB upload mode\r\n");
+        return;
+    }
+
+    launcher_draw(0);
+    for (;;) {
+        key = p_key_poll(0);
+        if (key == MV_KEY_NONE) {
+            lcd_x10i_delay_ms(5u);
+            continue;
+        }
+        if (key == MV_KEY_UP && g_menu_sel > 0) {
+            g_menu_sel--;
+            launcher_draw(0);
+        } else if (key == MV_KEY_DOWN && g_menu_sel < g_menu_count - 1) {
+            g_menu_sel++;
+            launcher_draw(0);
+        } else if (key == MV_KEY_SOFT1) {
+            out_str("[stage2] LSOFT: switching to USB upload mode\r\n");
+            return;
+        } else if (key == MV_KEY_OK) {
+            char path[20];
+            char *q = path;
+            const char *nm = g_menu[g_menu_sel].name;
+            fat_file_t f;
+            uint32_t sz = g_menu[g_menu_sel].size;
+
+            *q++ = '/';
+            while (*nm != '\0') {
+                *q++ = *nm++;
+            }
+            *q = '\0';
+            out_str("[stage2] open ");
+            out_str(path);
+            out_str("\r\n");
+            launcher_draw("LOADING ...");
+            rc = fat_open(path, &f);
+            if (rc != FAT_OK) {
+                rc = fat_open(path + 1, &f);
+            }
+            if (rc == FAT_OK && sz != 0u && sz <= ELF_BUF_MAX) {
+                rc = fat_read(&f, (void *)ELF_BUF, sz);
+                if (rc == (int)sz) {
+                    g_fills = 0;
+                    g_pixels = 0;
+                    out_str("[stage2] running mv_loader_exec ...\r\n");
+                    rc = mv_loader_exec((const void *)ELF_BUF, sz, cfg, 0);
+                    out_str("[stage2] mv_loader_exec rc = ");
+                    if (rc < 0) {
+                        out_str("-");
+                        out_dec((uint32_t)(-rc));
+                        out_str(" (");
+                        out_str(mv_loader_strerror(rc));
+                        out_str(")");
+                    } else {
+                        out_dec((uint32_t)rc);
+                    }
+                    out_str("\r\n");
+                    lcd_x10i_flush_all();
+                    launcher_draw(rc < 0 ? "LOADER ERROR - see USB log" : "APP DONE - see USB log");
+                    lcd_x10i_delay_ms(1500u);
+                    launcher_draw(0);
+                } else {
+                    out_str("[stage2] fat_read failed rc = ");
+                    out_dec((uint32_t)(rc < 0 ? -rc : rc));
+                    out_str("\r\n");
+                    launcher_draw("READ ERROR - see USB log");
+                    lcd_x10i_delay_ms(1500u);
+                    launcher_draw(0);
+                }
+            } else {
+                out_str("[stage2] fat_open/size failed rc = ");
+                out_dec((uint32_t)(rc < 0 ? -rc : rc));
+                out_str("\r\n");
+                launcher_draw("OPEN ERROR - see USB log");
+                lcd_x10i_delay_ms(1500u);
+                launcher_draw(0);
+            }
+        }
+    }
+}
+
 static void p_delay_ms(void *u, uint32_t ms)
 {
     volatile uint32_t i;
@@ -461,6 +683,18 @@ void stage2_main(void)
     keypad_init();
     out_str("[stage2] keypad ready (20 keys; red/end key not mapped yet)\r\n");
 
+    cfg.load_base = APP_LOAD_BASE;
+    cfg.load_size = APP_LOAD_SIZE;
+    cfg.stack_base = APP_STACK_BASE;
+    cfg.stack_size = APP_STACK_SIZE;
+    cfg.heap_base = APP_HEAP_BASE;
+    cfg.heap_size = APP_HEAP_SIZE;
+    cfg.platform = &g_plat;
+
+    /* Interactive SD launcher (blocks until LSOFT or no .ELF files). */
+    sd_launcher(&cfg);
+
+    out_str("[stage2] USB upload mode\r\n");
     out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF (max ");
     out_dec(ELF_BUF_MAX);
     out_str(" bytes)\r\n");
@@ -483,14 +717,6 @@ void stage2_main(void)
         out_str(" ...\r\n");
         ((brom_read_t)BROM_USB_READ)((void *)ELF_BUF, (int)size, -1);
         out_str("[stage2] ELF received, running mv_loader_exec ...\r\n");
-
-        cfg.load_base = APP_LOAD_BASE;
-        cfg.load_size = APP_LOAD_SIZE;
-        cfg.stack_base = APP_STACK_BASE;
-        cfg.stack_size = APP_STACK_SIZE;
-        cfg.heap_base = APP_HEAP_BASE;
-        cfg.heap_size = APP_HEAP_SIZE;
-        cfg.platform = &g_plat;
 
         rc = mv_loader_exec((const void *)ELF_BUF, size, &cfg, &rep);
         out_str("\r\n[stage2] mv_loader_exec rc = ");

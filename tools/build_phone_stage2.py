@@ -30,9 +30,9 @@ LOADER = os.path.join(ROOT, "loader")
 SDK = os.path.join(ROOT, "sdk")
 
 STAGE2_BASE = 0x70006800
-STAGE2_LIMIT = 0x70009400        # code/bss must end below this; stack top is 0x70009FF0
-STACK_TOP = 0x70009FF0
-MIN_STACK = 0x800                # keep at least 2 KiB for the stage2 stack
+STAGE2_LIMIT = 0x7000AFF0        # stage2 stack lives below 0x7000AFF0 (top of usable SRAM)
+STACK_TOP = 0x7000AFF0
+MIN_STACK = 0x300                # keep at least 768 bytes for the stage2 stack
 APP_BASE = 0x00200000            # PSRAM application window (1 MiB)
 APP_WINDOW = 0x00100000
 APP_HEAP = 0x00300000            # 512 KiB
@@ -120,6 +120,8 @@ def build_loader_shell(gcc):
         os.path.join(ROOT, "tools", "stage2", "crt0_stage2.S"),
         os.path.join(ROOT, "tools", "stage2", "loader_shell.c"),
         os.path.join(ROOT, "tools", "stage2", "lcd_x10i.c"),
+        os.path.join(ROOT, "tools", "stage2", "sd_x10i.c"),
+        os.path.join(ROOT, "tools", "stage2", "fat_ro.c"),
         os.path.join(LOADER, "src", "mv_elf.c"),
         os.path.join(LOADER, "src", "mv_loader.c"),
         os.path.join(LOADER, "src", "mv_heap.c"),
@@ -128,13 +130,15 @@ def build_loader_shell(gcc):
         os.path.join(LOADER, "src", "abi_check.c"),
         os.path.join(LOADER, "src", "mv_arch_arm.S"),
     ]
-    run([gcc] + CFLAGS + ["-marm", "-ffunction-sections", "-fdata-sections",
+    run([gcc] + CFLAGS + ["-marm", "-flto", "-ffunction-sections", "-fdata-sections",
+                          "-Wno-array-bounds",      # GCC 15 quirk: pointers built from integer constants (g_fat/g_tmp)
+                          "-DSD_BUF_BASE=0x800u",    # SD/FAT scratch at PSRAM 0x800..0xFFF (not 0: avoids NULL-pointer warnings)
                           "-I" + os.path.join(LOADER, "include"),
                           "-I" + os.path.join(LOADER, "src"),
                           "-I" + os.path.join(ROOT, "tools", "stage2"),
                           "-T", os.path.join(ROOT, "tools", "stage2", "stage2.ld"),
                           "-nostdlib", "-nostartfiles", "-Wl,--build-id=none",
-                          "-Wl,--gc-sections",
+                          "-Wl,--gc-sections", "-flto",
                           "-Wl,-Map=" + os.path.join(OUT, "loader_shell.map")]
         + srcs + ["-lgcc", "-o", elf])
     run([tool(gcc, "arm-none-eabi-objcopy"), "-O", "binary", elf, out])
