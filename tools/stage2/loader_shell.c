@@ -471,18 +471,100 @@ static char *build_item_path(char *out, const char *name)
     return out;
 }
 
+/* ---- launcher look & feel ---------------------------------------------- */
+#define UI_BG       0x0841u   /* dark navy                                 */
+#define UI_PANEL    0x10A2u   /* slate panel                               */
+#define UI_BAR      0x001Fu   /* royal blue bars                           */
+#define UI_SEL      0x0217u   /* selected row                              */
+#define UI_CYAN     0x07FFu
+#define UI_YELLOW   0xFFE0u
+#define UI_GREEN    0x07E0u
+#define UI_GRAY     0x8410u   /* dim text                                  */
+#define UI_LIGHT    0xCE79u
+#define UI_WHITE    0xFFFFu
+#define UI_LINE     0x18E3u
+
+#define LIST_Y0     62
+#define LIST_ROWH   21
+#define LIST_H      19
+#define LIST_TRACK  210       /* scrollbar track height (y 62..272)       */
+
+static char *launcher_put_dec(char *p, uint32_t v)
+{
+    char tmp[10];
+    int n = 0;
+
+    do {
+        uint32_t r = v;
+        uint32_t q = 0;
+
+        while (r >= 10u) { r -= 10u; q++; }
+        tmp[n++] = (char)('0' + r);
+        v = q;
+    } while (v != 0u && n < 10);
+    while (n > 0) {
+        *p++ = tmp[--n];
+    }
+    return p;
+}
+
+static uint32_t launcher_udiv(uint32_t num, uint32_t den)
+{
+    uint32_t q = 0;
+
+    while (num >= den) {
+        num -= den;
+        q++;
+    }
+    return q;
+}
+
+static void ui_folder_icon(int x, int y)
+{
+    lcd_x10i_fill_rect(x + 1, y + 1, 6, 3, UI_YELLOW);
+    lcd_x10i_fill_rect(x, y + 3, 13, 9, UI_YELLOW);
+    lcd_x10i_fill_rect(x + 1, y + 5, 11, 1, 0xFD20u); /* subtle fold line */
+}
+
+static void ui_file_icon(int x, int y)
+{
+    lcd_x10i_fill_rect(x + 1, y, 11, 14, UI_WHITE);
+    lcd_x10i_fill_rect(x + 1, y, 11, 3, UI_CYAN);
+    lcd_x10i_fill_rect(x + 3, y + 5, 7, 1, UI_GRAY);
+    lcd_x10i_fill_rect(x + 3, y + 8, 7, 1, UI_GRAY);
+    lcd_x10i_fill_rect(x + 3, y + 11, 4, 1, UI_GRAY);
+}
+
 static void launcher_draw(const char *status)
 {
-    int i, first;
+    int i, first = 0;
+    int y;
 
-    lcd_x10i_clear(0x0000u);
-    lcd_x10i_fill_rect(0, 0, 240, 20, 0x001Fu);
-    lcd_x10i_draw_text(6, 6, 1, "X10i ELF LOADER (SD)", 0xFFFFu, 0x001Fu);
-    lcd_x10i_draw_text(6, 26, 1, g_cwd[0] != '\0' ? g_cwd : "/", 0x07FFu, 0x0000u);
+    lcd_x10i_clear(UI_BG);
+
+    /* header */
+    lcd_x10i_fill_rect(0, 0, 240, 36, UI_BAR);
+    lcd_x10i_fill_rect(0, 36, 240, 2, UI_CYAN);
+    lcd_x10i_draw_text(8, 10, 2, "X10i ELF", UI_WHITE, UI_BAR);
+    lcd_x10i_draw_text(150, 18, 1, "LOADER", UI_CYAN, UI_BAR);
+    /* little SD-card badge */
+    lcd_x10i_fill_rect(214, 9, 14, 19, UI_YELLOW);
+    lcd_x10i_fill_rect(222, 10, 6, 6, UI_BAR);
+    lcd_x10i_fill_rect(217, 20, 8, 2, UI_BAR);
+    lcd_x10i_fill_rect(217, 14, 6, 2, UI_BAR);
+
+    /* path panel */
+    lcd_x10i_fill_rect(4, 42, 232, 16, UI_PANEL);
+    ui_folder_icon(8, 46);
+    lcd_x10i_draw_text(25, 46, 1, g_cwd[0] != '\0' ? g_cwd : "/", UI_CYAN, UI_PANEL);
 
     if (g_menu_count == 0) {
-        lcd_x10i_draw_text(10, 64, 1, g_cwd[0] != '\0' ? "Empty folder" : "No .ELF files on SD root",
-                           0xFFFFu, 0x0000u);
+        const char *msg = (g_cwd[0] != '\0') ? "Empty folder" : "No .ELF files on SD root";
+
+        ui_folder_icon(113, 124);
+        lcd_x10i_draw_text((240 - slen(msg) * 8) >> 1, 150, 1, msg, UI_WHITE, UI_BG);
+        lcd_x10i_draw_text((240 - slen("LSOFT/RSOFT = UP") * 8) >> 1, 172, 1,
+                           "LSOFT/RSOFT = UP", UI_GRAY, UI_BG);
     } else {
         first = g_menu_sel - MENU_VISIBLE / 2;
         if (first > g_menu_count - MENU_VISIBLE) {
@@ -492,52 +574,86 @@ static void launcher_draw(const char *status)
             first = 0;
         }
         for (i = first; i < g_menu_count && i < first + MENU_VISIBLE; i++) {
-            int y = 42 + (i - first) * 23;
-            uint16_t bg = (i == g_menu_sel) ? 0x001Fu : 0x0000u;
-            uint16_t fg = (g_menu[i].is_dir && i != g_menu_sel) ? 0x07FFu : 0xFFFFu;
+            int k = i - first;
+            int sel = (i == g_menu_sel);
+            uint16_t row_bg = sel ? UI_SEL : ((k & 1) ? UI_PANEL : UI_BG);
 
-            if (i == g_menu_sel) {
-                lcd_x10i_fill_rect(4, y - 3, 232, 18, 0x001Fu);
+            y = LIST_Y0 + k * LIST_ROWH;
+            if (sel) {
+                lcd_x10i_fill_rect(4, y, 228, LIST_H, UI_SEL);
+                lcd_x10i_fill_rect(4, y, 4, LIST_H, UI_YELLOW);
+            } else {
+                lcd_x10i_fill_rect(4, y, 228, LIST_H, row_bg);
             }
-            lcd_x10i_draw_text(10, y + 1, 1, g_menu[i].disp, fg, bg);
+            if (g_menu[i].is_dir) {
+                ui_folder_icon(9, y + 3);
+            } else {
+                ui_file_icon(9, y + 2);
+            }
+            lcd_x10i_draw_text(28, y + 6, 1, g_menu[i].disp,
+                               sel ? UI_WHITE : (g_menu[i].is_dir ? UI_YELLOW : UI_LIGHT), row_bg);
         }
-        if (g_menu[g_menu_sel].is_dir) {
-            lcd_x10i_draw_text(10, 280, 1, "<DIR>", 0x07E0u, 0x0000u);
-        } else {
-            /* selected file size in decimal */
-            char line[24];
+
+        /* info line: type / size on the left, "pos/total" on the right */
+        {
+            char line[28];
             char *p = line;
-            const char *s = "size: ";
-            uint32_t v = g_menu[g_menu_sel].size;
-            char tmp[11];
-            int k = 0;
+            char cnt[12];
+            char *q = cnt;
 
-            while (*s != '\0') {
-                *p++ = *s++;
+            lcd_x10i_fill_rect(4, 276, 232, 22, UI_PANEL);
+            if (g_menu[g_menu_sel].is_dir) {
+                const char *s = "Folder";
+                while (*s != '\0') {
+                    *p++ = *s++;
+                }
+            } else {
+                const char *s = "ELF  size: ";
+                while (*s != '\0') {
+                    *p++ = *s++;
+                }
+                p = launcher_put_dec(p, g_menu[g_menu_sel].size);
+                *p++ = ' ';
+                *p++ = 'b';
             }
-            do {
-                uint32_t r = v;
-                uint32_t q = 0;
-
-                while (r >= 10u) { r -= 10u; q++; }
-                tmp[k++] = (char)('0' + r);
-                v = q;
-            } while (v != 0u && k < 10);
-            while (k > 0) {
-                *p++ = tmp[--k];
-            }
-            *p++ = ' ';
-            *p++ = 'b';
             *p = '\0';
-            lcd_x10i_draw_text(10, 280, 1, line, 0x07E0u, 0x0000u);
+            lcd_x10i_draw_text(10, 283, 1, line,
+                               g_menu[g_menu_sel].is_dir ? UI_YELLOW : UI_GREEN, UI_PANEL);
+
+            q = launcher_put_dec(q, (uint32_t)(g_menu_sel + 1));
+            *q++ = '/';
+            q = launcher_put_dec(q, (uint32_t)g_menu_count);
+            *q = '\0';
+            lcd_x10i_draw_text(232 - slen(cnt) * 8, 283, 1, cnt, UI_LIGHT, UI_PANEL);
+
+            /* scrollbar */
+            if (g_menu_count > MENU_VISIBLE) {
+                int max_first = g_menu_count - MENU_VISIBLE;
+                uint32_t th = launcher_udiv((uint32_t)LIST_TRACK * MENU_VISIBLE,
+                                            (uint32_t)g_menu_count);
+                int thumb_h = (int)th;
+                int thumb_y;
+
+                if (thumb_h < 18) {
+                    thumb_h = 18;
+                }
+                thumb_y = LIST_Y0 + (int)launcher_udiv(
+                    (uint32_t)(LIST_TRACK - thumb_h) * (uint32_t)first, (uint32_t)max_first);
+                lcd_x10i_fill_rect(235, LIST_Y0, 3, LIST_TRACK, UI_LINE);
+                lcd_x10i_fill_rect(235, thumb_y, 3, thumb_h, UI_CYAN);
+            }
         }
     }
 
-    lcd_x10i_fill_rect(0, 300, 240, 20, 0x001Fu);
+    /* footer */
+    lcd_x10i_fill_rect(0, 300, 240, 20, UI_BAR);
+    lcd_x10i_fill_rect(0, 300, 240, 1, UI_CYAN);
     if (status == 0) {
-        status = (g_cwd[0] != '\0') ? "LSOFT/RSOFT=UP OK=RUN" : "UP/DN OK=RUN LSOFT=USB";
+        status = (g_cwd[0] != '\0') ? "OK=RUN  LSOFT/RSOFT=UP" : "UP/DN OK=RUN  LSOFT=USB";
+        lcd_x10i_draw_text(8, 307, 1, status, UI_LIGHT, UI_BAR);
+    } else {
+        lcd_x10i_draw_text(8, 307, 1, status, UI_YELLOW, UI_BAR);
     }
-    lcd_x10i_draw_text(6, 306, 1, status, 0xFFFFu, 0x001Fu);
     lcd_x10i_flush_all();
 }
 
