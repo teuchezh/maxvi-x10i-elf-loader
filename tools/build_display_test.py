@@ -122,7 +122,20 @@ def main():
 
     gcc = shutil.which(a.gcc) or a.gcc
     if not os.path.exists(gcc):
-        raise SystemExit("gcc not found: %s" % gcc)
+        # fall back to the xPack toolchain unpacked next to the session temp dir
+        import glob
+        for pat in (
+            os.path.join(os.environ.get("TEMP", ""), "opencode", "tools",
+                         "xpack-arm-none-eabi-gcc-*", "bin", "arm-none-eabi-gcc.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Temp", "opencode", "tools",
+                         "xpack-arm-none-eabi-gcc-*", "bin", "arm-none-eabi-gcc.exe"),
+        ):
+            hits = glob.glob(pat)
+            if hits:
+                gcc = hits[0]
+                break
+    if not os.path.exists(gcc):
+        raise SystemExit("gcc not found: %s\n  set it first:  $env:ARM_GCC = \"C:\\Users\\teuch\\AppData\\Local\\Temp\\opencode\\tools\\xpack-arm-none-eabi-gcc-15.2.1-1.1\\bin\\arm-none-eabi-gcc.exe\"" % gcc)
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(os.path.dirname(STUB_COPY), exist_ok=True)
 
