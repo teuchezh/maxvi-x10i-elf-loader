@@ -228,7 +228,8 @@ int32_t mv_loader_validate(const void *image, uint32_t image_size,
     if (phoff < ELF32_EHDR_SIZE || phoff > image_size) {
         return fail(r, MV_E_PHDR);
     }
-    if (phnum > (image_size - phoff) / ELF32_PHDR_SIZE) {
+    /* phnum * 32 > image_size - phoff  (multiplication avoids __udivsi3) */
+    if ((uint64_t)phnum * (uint64_t)ELF32_PHDR_SIZE > (uint64_t)(image_size - phoff)) {
         return fail(r, MV_E_TOO_SMALL);
     }
 
@@ -283,7 +284,8 @@ int32_t mv_loader_validate(const void *image, uint32_t image_size,
             if (!is_pow2(p_align)) {
                 return fail(r, MV_E_ALIGN);
             }
-            if ((p_vaddr % p_align) != (p_offset % p_align)) {
+            /* p_align is a power of two here, so % becomes a mask (no libgcc) */
+            if ((p_vaddr & (p_align - 1u)) != (p_offset & (p_align - 1u))) {
                 return fail(r, MV_E_ALIGN);
             }
         }

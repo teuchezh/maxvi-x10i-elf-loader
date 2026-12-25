@@ -26,6 +26,7 @@
  */
 #include <stdint.h>
 #include "mv_loader.h"
+#include "lcd_x10i.h"
 
 #define BROM_USB_READ   0xFFF00B65u
 #define BROM_USB_WRITE  0xFFF00B7Fu
@@ -127,8 +128,18 @@ static void out_dec(uint32_t v)
 
     buf[i] = '\0';
     do {
-        buf[--i] = (char)('0' + (v % 10u));
-        v /= 10u;
+        /* Division by repeated subtraction; volatile stops GCC from turning
+         * the loop back into a call to __udivsi3 (~240 bytes we cannot spare
+         * in this size-critical stage2). */
+        volatile uint32_t r = v;
+        uint32_t q = 0;
+
+        while (r >= 10u) {
+            r -= 10u;
+            q++;
+        }
+        buf[--i] = (char)('0' + (uint32_t)r);
+        v = q;
     } while (v != 0u && i > 0);
     out_str(&buf[i]);
 }
@@ -254,7 +265,7 @@ static void enable_psram(void)
     w32(EMI_CTRL_ARBC, 0x5051u);
 }
 
-/* ---- platform hooks (counters + USB debug output; no real LCD/SD yet) --- */
+/* ---- platform hooks: real ST7789V display (framebuffer in PSRAM) ------- */
 static volatile uint32_t g_pixels, g_fills, g_ticks;
 
 static int32_t p_lcd_width(void *u)  { (void)u; return 240; }
@@ -262,10 +273,11 @@ static int32_t p_lcd_height(void *u) { (void)u; return 320; }
 
 static void p_fill(void *u, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
-    (void)u; (void)x; (void)y; (void)c;
+    (void)u;
     if (w > 0 && h > 0) {
         g_pixels += (uint32_t)w * (uint32_t)h;
         g_fills++;
+        lcd_x10i_fill_rect(x, y, w, h, c);      /* into the PSRAM framebuffer */
     }
 }
 
@@ -386,6 +398,14 @@ void stage2_main(void)
     out_hex(r32(0x10000000u));
     out_str("\r\n");
 
+    out_str("[stage2] LCD ST7789V init (4-wire, pins 45..49) ...\r\n");
+    lcd_x10i_init();
+    lcd_x10i_backlight(0, 7);
+    lcd_x10i_backlight(1, 7);
+    out_str("[stage2] LCD ready, framebuffer @");
+    out_hex(LCD_X10I_FB_ADDR);
+    out_str("\r\n");
+
     out_str("[stage2] READY: send 4-byte little-endian ELF size, then the ELF (max ");
     out_dec(ELF_BUF_MAX);
     out_str(" bytes)\r\n");
@@ -435,10 +455,13 @@ void stage2_main(void)
         out_str(" pixels=");
         out_dec(g_pixels);
         out_str("\r\n");
+        out_str("[stage2] flushing framebuffer to LCD ...\r\n");
+        lcd_x10i_flush_all();
+        out_str("[stage2] picture is on the LCD now\r\n");
     }
 
-    out_str("[stage2] done, resetting in ~2 s...\r\n");
-    for (spin = 0; spin < 0x08000000u; spin++) {
+    out_str("[stage2] done, holding picture ~5 s, then reset...\r\n");
+    for (spin = 0; spin < 0x14000000u; spin++) {
     }
     *(volatile uint32_t *)0xA003001Cu = 0x1209u;
     for (;;) {

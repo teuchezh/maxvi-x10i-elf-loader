@@ -30,7 +30,9 @@ LOADER = os.path.join(ROOT, "loader")
 SDK = os.path.join(ROOT, "sdk")
 
 STAGE2_BASE = 0x70006800
-STAGE2_LIMIT = 0x70009000        # stage2 stack lives in 0x70009000..0x70009FF0
+STAGE2_LIMIT = 0x70009400        # code/bss must end below this; stack top is 0x70009FF0
+STACK_TOP = 0x70009FF0
+MIN_STACK = 0x800                # keep at least 2 KiB for the stage2 stack
 APP_BASE = 0x00200000            # PSRAM application window (1 MiB)
 APP_WINDOW = 0x00100000
 APP_HEAP = 0x00300000            # 512 KiB
@@ -117,6 +119,7 @@ def build_loader_shell(gcc):
     srcs = [
         os.path.join(ROOT, "tools", "stage2", "crt0_stage2.S"),
         os.path.join(ROOT, "tools", "stage2", "loader_shell.c"),
+        os.path.join(ROOT, "tools", "stage2", "lcd_x10i.c"),
         os.path.join(LOADER, "src", "mv_elf.c"),
         os.path.join(LOADER, "src", "mv_loader.c"),
         os.path.join(LOADER, "src", "mv_heap.c"),
@@ -125,10 +128,13 @@ def build_loader_shell(gcc):
         os.path.join(LOADER, "src", "abi_check.c"),
         os.path.join(LOADER, "src", "mv_arch_arm.S"),
     ]
-    run([gcc] + CFLAGS + ["-marm", "-I" + os.path.join(LOADER, "include"),
+    run([gcc] + CFLAGS + ["-marm", "-ffunction-sections", "-fdata-sections",
+                          "-I" + os.path.join(LOADER, "include"),
                           "-I" + os.path.join(LOADER, "src"),
+                          "-I" + os.path.join(ROOT, "tools", "stage2"),
                           "-T", os.path.join(ROOT, "tools", "stage2", "stage2.ld"),
                           "-nostdlib", "-nostartfiles", "-Wl,--build-id=none",
+                          "-Wl,--gc-sections",
                           "-Wl,-Map=" + os.path.join(OUT, "loader_shell.map")]
         + srcs + ["-lgcc", "-o", elf])
     run([tool(gcc, "arm-none-eabi-objcopy"), "-O", "binary", elf, out])
@@ -136,10 +142,11 @@ def build_loader_shell(gcc):
     size = os.path.getsize(out)
     bss_end = syms.get("_ebss", 0)
     print("loader_shell.bin: %d bytes (0x%X) at 0x%08X, _ebss=0x%08X" % (size, size, STAGE2_BASE, bss_end))
-    if STAGE2_BASE + size > STAGE2_LIMIT or bss_end > STAGE2_LIMIT:
-        raise SystemExit("loader_shell does not fit 0x%08X..0x%08X (size 0x%X, bss 0x%X)"
-                         % (STAGE2_BASE, STAGE2_LIMIT, size, bss_end))
-    print("  free in stage2 region: %d bytes" % (STAGE2_LIMIT - max(STAGE2_BASE + size, bss_end)))
+    stack_guard = STACK_TOP - MIN_STACK     # 0x700097F0: code/bss must stay below
+    if STAGE2_BASE + size > stack_guard or bss_end > stack_guard:
+        raise SystemExit("loader_shell leaves < %d bytes of stack below 0x%08X (size 0x%X, bss 0x%X)"
+                         % (MIN_STACK, STACK_TOP, size, bss_end))
+    print("  stage2 stack available: %d bytes (top 0x%08X)" % (STACK_TOP - max(STAGE2_BASE + size, bss_end), STACK_TOP))
     return out
 
 
