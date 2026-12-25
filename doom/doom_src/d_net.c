@@ -34,6 +34,10 @@ static const char rcsid[] = "$Id: d_net.c,v 1.3 1997/02/03 22:01:47 b1 Exp $";
 #include "doomdef.h"
 #include "doomstat.h"
 
+#ifdef EMBEDDED
+#include "syscode.h"
+#endif
+
 #define	NCMD_EXIT		0x80000000
 #define	NCMD_RETRANSMIT		0x40000000
 #define	NCMD_SETUP		0x20000000
@@ -714,6 +718,11 @@ void TryRunTics (void)
     // wait for new tics if needed
     while (lowtic < gametic/ticdup + counts)	
     {
+#ifdef EMBEDDED
+	/* The X10i port derives api->millis from delay_ms(), so idle here
+	 * until the next tic is due instead of spinning forever. */
+	sys_wait_ms(1);
+#endif
 	NetUpdate ();   
 	lowtic = MAXINT;
 	

@@ -72,6 +72,10 @@ COMMON = [
     "-march=armv5te", "-mfloat-abi=soft", "-mno-unaligned-access",
     "-mthumb", "-Oz", "-ffreestanding", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fno-strict-aliasing", "-fsigned-char",
+    # ARM EABI defaults to -fshort-enums, which makes the Doom `boolean`
+    # enum 1 byte and turns sentinels like animdefs[]'s {-1} into 255
+    # (P_InitPicAnims then loops forever).  Use the desktop enum ABI.
+    "-fno-short-enums",
 ]
 
 DOOM_FLAGS = COMMON + [

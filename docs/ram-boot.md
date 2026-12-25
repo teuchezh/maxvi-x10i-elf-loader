@@ -279,3 +279,18 @@ chip id, `write16`/`write32`, `send_da` с контрольной суммой, 
 - В `doom_src` временно добавлены отладочные `printf` в `P_Init` (switch list / pic anims / sprites) и
   `R_InitSpriteDefs` (first/last/numsprites, номер спрайта) — помогут, если тормоза остались.
 - Ждём повторного запуска на телефоне.
+
+### Doom: найден и исправлен бесконечный цикл `P_InitPicAnims` (25.12.2026)
+
+- Диагностика на телефоне с отладочными принтами показала: `P_Init` → `switch list` OK → `P_InitPicAnims`
+  крутится вечно (`anims 0, 8, 16, ... 2960`).
+- Причина: ARM-тулчейн `arm-none-eabi-gcc` по умолчанию включает `-fshort-enums` (ARM EABI); `typedef enum
+  {false,true} boolean` стал 1-байтовым **unsigned** enum, а sentinel `{-1}` в `animdefs[]` превратился в
+  255 → условие `istexture != -1` всегда истинно. (В fpdoom/desktop enum — 32-битный int.)
+- Исправление: `-fno-short-enums` в `tools/build_doom.py` (предупреждение линкера о enum в newlib_nano
+  безвредно), отладочные принты из `p_setup.c`/`p_spec.c`/`r_things.c` убраны.
+- Вторая профилактика: `I_GetTime()` в порту берёт `api->millis`, а тот растёт только при `delay_ms()`.
+  В busy-циклах ожидания тиков (`d_net.c::TryRunTics`) и wipe (`d_main.c::D_Display`) добавлен
+  `sys_wait_ms(1)` под `EMBEDDED`, иначе главный цикл ждал бы тики вечно.
+- `doom.elf`: 241 792 б; `pytest` 20 passed; `validate` — тот же тест `tests/test_doom_elf.py` проходит.
+- На телефоне эта сборка ещё не проверялась — ждём запуска.

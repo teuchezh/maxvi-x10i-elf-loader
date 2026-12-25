@@ -35,6 +35,9 @@ static const char rcsid[] = "$Id: d_main.c,v 1.8 1997/02/03 22:45:09 b1 Exp $";
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef EMBEDDED
+#include "syscode.h"
+#endif
 #endif
 
 
@@ -339,6 +342,11 @@ void D_Display (void)
 	{
 	    nowtime = I_GetTime ();
 	    tics = nowtime - wipestart;
+#ifdef EMBEDDED
+	    if (!tics) {
+		sys_wait_ms(1);      /* let api->millis() advance */
+	    }
+#endif
 	} while (!tics);
 	wipestart = nowtime;
 	done = wipe_ScreenWipe(wipe_Melt

@@ -191,9 +191,7 @@ void R_InitSpriteDefs (char** namelist)
     while (*check != NULL)
 	check++;
 
-    printf ("sprite defs: first=%i last=%i\n", firstspritelump, lastspritelump);
     numsprites = check-namelist;
-    printf ("sprite defs: numsprites=%i\n", numsprites);
 	
     if (!numsprites)
 	return;
@@ -208,7 +206,6 @@ void R_InitSpriteDefs (char** namelist)
     // Just compare 4 characters as ints
     for (i=0 ; i<numsprites ; i++)
     {
-	if (!(i & 15)) { printf ("sprite %i\n", i); }
 	spritename = namelist[i];
 	memset (sprtemp,-1, sizeof(sprtemp));
 		

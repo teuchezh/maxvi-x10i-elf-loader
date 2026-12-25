@@ -154,7 +154,6 @@ void P_InitPicAnims (void)
     lastanim = anims;
     for (i=0 ; animdefs[i].istexture != -1 ; i++)
     {
-	if (!(i & 7)) { printf ("anims %i\n", i); }
 	if (animdefs[i].istexture)
 	{
 	    // different episode ?
@@ -184,7 +183,7 @@ void P_InitPicAnims (void)
 	lastanim->speed = animdefs[i].speed;
 	lastanim++;
     }
-    printf ("anims done: %i\n", i);
+	
 }
 
 
