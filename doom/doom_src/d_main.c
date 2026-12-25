@@ -282,7 +282,14 @@ void D_Display (void)
     // clean up border stuff
     printf ("D_Display: palette (state=%i old=%i)\n", gamestate, oldgamestate);
     if (gamestate != oldgamestate && gamestate != GS_LEVEL)
-	I_SetPalette (W_CacheLumpName ("PLAYPAL",PU_CACHE));
+    {
+	byte *pp;
+	printf ("D_Display: find PLAYPAL\n");
+	printf ("D_Display: PLAYPAL lump=%i\n", W_GetNumForName ("PLAYPAL"));
+	pp = W_CacheLumpName ("PLAYPAL", PU_CACHE);
+	printf ("D_Display: PLAYPAL at %p\n", pp);
+	I_SetPalette (pp);
+    }
     printf ("D_Display: palette ok\n");
 
     // see if the border needs to be initially drawn
