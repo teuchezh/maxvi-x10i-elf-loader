@@ -31,7 +31,8 @@
 
 #define KP_BASE     0xA00D0000u
 #define KP_STATUS   (*(volatile uint32_t *)(KP_BASE + 0x00u))
-#define KP_MEM(n)   (*(volatile uint32_t *)(KP_BASE + 0x04u + 4u * (n)))
+/* n = 1..5 -> MEM1..MEM5 at 0xA00D0004..0xA00D0014 (one-based: no +4 bias!) */
+#define KP_MEM(n)   (*(volatile uint32_t *)(KP_BASE + 4u * (n)))
 
 #define GPIO_MODE_0C10  (*(volatile uint32_t *)0xA0020C10u)
 #define GPIO_MODE_0C20  (*(volatile uint32_t *)0xA0020C20u)
@@ -165,30 +166,30 @@ static void draw_screen(const char *last, int count, int remain, const uint32_t 
             if (x < 4) x = 4;
             lcd_x10i_fill_rect(4, 62, 232, 48, 0x0000u);
             lcd_x10i_draw_text(x, 68, 4, last, 0xFFE0u, 0x0000u);
-            lcd_x10i_draw_text(8, 122, 1, "raw:", 0x8410u, 0x0000u);
+            lcd_x10i_draw_text(8, 124, 1, "raw:", 0x8410u, 0x0000u);
             {
-                int bx = 44;
                 int j;
                 for (j = 0; j < 5; j++) {
-                    if (j > 0) bx += 38;
+                    int bx = 8 + (j % 3) * 78;
+                    int by = 136 + (j / 3) * 12;
                     p = line;
                     p = put_str(p, "M");
                     *p++ = (char)('1' + j);
                     *p++ = '=';
                     p = put_hex4(p, (~mem[j]) & 0xFFFFu);   /* raw register value */
                     *p = '\0';
-                    lcd_x10i_draw_text(bx, 122, 1, line, 0xFFFFu, 0x0000u);
+                    lcd_x10i_draw_text(bx, by, 1, line, 0xFFFFu, 0x0000u);
                 }
             }
         }
     }
 
     /* history */
-    lcd_x10i_draw_text(8, 150, 1, "HISTORY:", 0x07E0u, 0x0000u);
+    lcd_x10i_draw_text(8, 170, 1, "HISTORY:", 0x07E0u, 0x0000u);
     for (i = 0; i < g_hist_n; i++) {
         int x = 8 + i * 46;
-        lcd_x10i_fill_rect(x - 2, 164, 42, 14, 0x0010u);
-        lcd_x10i_draw_text(x, 167, 1, g_hist[i], 0xFFFFu, 0x0010u);
+        lcd_x10i_fill_rect(x - 2, 186, 42, 14, 0x0010u);
+        lcd_x10i_draw_text(x, 189, 1, g_hist[i], 0xFFFFu, 0x0010u);
     }
 
     /* footer */
