@@ -280,8 +280,10 @@ void D_Display (void)
 	HU_Drawer ();
     
     // clean up border stuff
+    printf ("D_Display: palette (state=%i old=%i)\n", gamestate, oldgamestate);
     if (gamestate != oldgamestate && gamestate != GS_LEVEL)
 	I_SetPalette (W_CacheLumpName ("PLAYPAL",PU_CACHE));
+    printf ("D_Display: palette ok\n");
 
     // see if the border needs to be initially drawn
     if (gamestate == GS_LEVEL && oldgamestate != GS_LEVEL)
@@ -321,14 +323,17 @@ void D_Display (void)
 
 
     // menus go directly to the screen
+    printf ("D_Display: menu/net\n");
     M_Drawer ();          // menu is drawn even on top of everything
     NetUpdate ();         // send out any new accumulation
+    printf ("D_Display: menu/net ok wipe=%i\n", wipe);
 
 
     // normal update
     if (!wipe)
     {
 	I_FinishUpdate ();              // page flip or blit buffer
+	printf ("D_Display: finish ok\n");
 	return;
     }
     
