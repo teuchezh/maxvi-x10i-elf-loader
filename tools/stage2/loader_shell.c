@@ -972,6 +972,46 @@ static uint16_t *p_lcd_framebuffer(void *u)
     return lcd_x10i_fb();
 }
 
+/* Fast path for palette-indexed 320x200 frames (Doom): runs from SRAM at
+ * full speed, rotates 90 degrees clockwise (the orientation that was
+ * upright with the software rotator), scales 200 -> 240 rows, converts
+ * palette indices to RGB565 and flushes the LCD. */
+static uint16_t g_show_pal[256];
+static uint8_t g_show_ymap[240];
+static uint8_t g_show_ready;
+
+static void p_lcd_show_indexed(void *u, const uint8_t *src, const uint16_t *pal,
+                               int32_t src_w, int32_t src_h)
+{
+    uint16_t *fb = lcd_x10i_fb();
+    int dx, dy, i;
+
+    (void)u;
+    if (src == 0 || pal == 0 || fb == 0 || src_w != 320 || src_h != 200) {
+        return;
+    }
+    for (i = 0; i < 256; i++) {
+        g_show_pal[i] = pal[i];
+    }
+    if (!g_show_ready) {
+        for (i = 0; i < 240; i++) {
+            g_show_ymap[i] = (uint8_t)(((uint32_t)i * 200u) / 240u);
+        }
+        g_show_ready = 1;
+    }
+    for (dy = 0; dy < 320; dy++) {
+        const uint8_t *col = src + dy;
+        uint16_t *row = fb + dy * 240;
+
+        for (dx = 0; dx < 240; dx++) {
+            int sy = g_show_ymap[239 - dx];
+
+            row[dx] = g_show_pal[col[sy * 320]];
+        }
+    }
+    lcd_x10i_flush_all();
+}
+
 static void p_icache(void *u) { (void)u; }
 
 static const mv_platform_t g_plat = {
@@ -979,7 +1019,7 @@ static const mv_platform_t g_plat = {
     p_lcd_width, p_lcd_height, p_fill,
     p_key_poll, p_millis, p_delay_ms,
     p_file_open, p_file_read, p_file_write, p_file_seek, p_file_close,
-    p_debug_write, p_icache, p_lcd_flush, p_lcd_framebuffer
+    p_debug_write, p_icache, p_lcd_flush, p_lcd_framebuffer, p_lcd_show_indexed
 };
 
 void stage2_main(void)

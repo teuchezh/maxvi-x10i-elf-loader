@@ -105,6 +105,9 @@ typedef struct mv_platform {
     void     (*icache_invalidate)(void *user);   /* optional               */
     void     (*lcd_flush)(void *user);           /* optional (v1.1)        */
     uint16_t *(*lcd_framebuffer)(void *user);    /* optional (v1.2)        */
+    void     (*lcd_show_indexed)(void *user, const uint8_t *src,
+                                 const uint16_t *pal565,
+                                 int32_t src_w, int32_t src_h); /* optional (v1.3) */
 } mv_platform_t;
 
 /*

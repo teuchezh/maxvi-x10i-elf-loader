@@ -16,14 +16,14 @@ static const uint32_t data_pattern[4] = {
 static uint32_t bss_area[64];
 
 /* Written by the app, inspected by the test harness after the run. */
-volatile uint32_t app_results[25];
+volatile uint32_t app_results[26];
 
 enum {
     R_MAGIC = 0, R_ABI_VERSION, R_STRUCT_SIZE, R_CTX_VERSION, R_IMAGE_BASE, R_IMAGE_SIZE,
     R_DATA_OK, R_BSS_NONZERO, R_HEAP_ALIGNED, R_HEAP_DISTINCT, R_HEAP_REUSE,
     R_FILE_OPEN, R_FILE_READ_OK, R_FILE_SEEK_OK, R_FILE_CLOSE, R_LCD_W, R_LCD_H,
     R_RECT_OK, R_KEY_POLL, R_KEY_WAIT, R_DELAY_MS, R_EXIT_CODE, R_LCD_FLUSH,
-    R_LCD_FB
+    R_LCD_FB, R_LCD_IDX = 25
 };
 
 static int data_ok(void)
@@ -132,6 +132,7 @@ int32_t app_main(mv_app_ctx_t *ctx)
     test_display(api);
     app_results[R_LCD_FLUSH] = (api->lcd_flush != 0) ? 1u : 0u;
     api->lcd_flush(api);
+    app_results[R_LCD_IDX] = (api->lcd_show_indexed != 0) ? 1u : 0u;
     app_results[R_LCD_FB] = (api->lcd_framebuffer != 0) ? 1u : 0u;
     if (api->lcd_framebuffer != 0) {
         uint16_t *fb = api->lcd_framebuffer(api);

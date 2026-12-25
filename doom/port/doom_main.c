@@ -29,7 +29,7 @@ int32_t app_main(mv_app_ctx_t *ctx)
     mv_api_t *api = (ctx != 0) ? ctx->api : 0;
 
     if (api == 0 || api->magic != MV_ABI_MAGIC ||
-        api->abi_version < 0x00010002u || api->struct_size < MV_API_SIZE) {
+        api->abi_version < 0x00010003u || api->struct_size < MV_API_SIZE) {
         if (api != 0 && api->app_exit != 0) {
             api->app_exit(api, -1);
         }
@@ -37,10 +37,10 @@ int32_t app_main(mv_app_ctx_t *ctx)
     }
     x10i_api = api;
     framebuf = (api->lcd_framebuffer != 0) ? api->lcd_framebuffer(api) : 0;
-    if (framebuf == 0 || api->lcd_flush == 0) {
-        /* No direct framebuffer: nothing can be drawn. */
+    if (api->lcd_show_indexed == 0) {
+        /* No fast present path: nothing can be drawn. */
         if (api->debug_write != 0) {
-            static const char msg[] = "doom: ABI has no lcd framebuffer/flush\n";
+            static const char msg[] = "doom: ABI has no lcd_show_indexed (need v1.3)\n";
             api->debug_write(api, msg, (uint32_t)(sizeof(msg) - 1u));
         }
         api->app_exit(api, -1);
@@ -49,7 +49,6 @@ int32_t app_main(mv_app_ctx_t *ctx)
 
     myargc = 1;
     myargv = doom_argv;
-    screenheight = 240;                 /* native 320x240 frame; panel rotated */
 
     x10i_log("doom: MAXVI X10i port, D_DoomMain...\n");
     D_DoomMain();   /* never returns */

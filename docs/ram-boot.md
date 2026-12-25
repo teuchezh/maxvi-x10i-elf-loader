@@ -320,3 +320,21 @@ chip id, `write16`/`write32`, `send_da` с контрольной суммой, 
 - Оставлен один замер: `doom: 10 frames in N ms` (после 10 кадров) + строка ориентации в `sys_start`.
 - `doom.elf`: 241 944 б (MD5 60819A9E…), `loader_shell.bin`: 15 524 б, стек stage2 2560 б; `pytest` 20 passed.
 - Ждём замера FPS и проверки игры на телефоне.
+
+### ABI v1.3: `lcd_show_indexed` — быстрый вывод Doom из SRAM-кода (26.12.2026)
+
+- Попытка аппаратного поворота ST7789 (`MADCTL=0x60`, окно 320×240) на X10i не сработала: на экране
+  оставалась старая картинка + полоска; кроме того, циклы преобразования/вывода в PSRAM-коде приложения
+  выполняются очень медленно (110 мс конвертация + 187 мс flush на кадр). Код в SRAM загрузчика быстрый.
+- **ABI v1.3** (`MV_ABI_VERSION = 0x00010003`, `sizeof(mv_api_t) = 92`): добавлен
+  `void (*lcd_show_indexed)(mv_api_t *api, const uint8_t *src, const uint16_t *pal565, int32_t w, int32_t h)`
+  (offset 88; `MV_API_SHOW_INDEXED_OFFSET`). Платформенный хук необязательный.
+- В `loader_shell` (`p_lcd_show_indexed`, исполняется из SRAM): для 320×200 копирует палитру в SRAM (512 б),
+  поворачивает на 90° по часовой (как прежний удачный `--flip-x 1`), масштабирует 200→240, пишет 240×320
+  RGB565 в фреймбуфер и вызывает `lcd_x10i_flush_all()`. BSS загрузчика вырос на ~0.8 КБ:
+  `loader_shell.bin` = 15 776 б, `_ebss=0x7000A9E4`, стек stage2 1548 б.
+- Doom возвращён к нативным 320×200 (`screenheight=200`, зона `0x50000..0x1FFFFF`), без MADCTL; сборка
+  `-O2 -marm`: `doom.elf` = 318 388 б; в `app_scr_update` только вызов `lcd_show_indexed` (замер
+  `doom: 10 frames present=N ms`). ABI-проверка в порте требует v1.3.
+- Тесты: `pytest` 20 passed (ABI v1.3, `hello` проверяет наличие `lcd_show_indexed`).
+- На телефоне эта сборка ещё не проверялась.

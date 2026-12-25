@@ -259,6 +259,17 @@ static uint16_t *api_lcd_framebuffer(mv_api_t *api)
     return g_mv.plat->lcd_framebuffer(g_mv.plat->user);
 }
 
+static void api_lcd_show_indexed(mv_api_t *api, const uint8_t *src,
+                                 const uint16_t *pal565,
+                                 int32_t src_w, int32_t src_h)
+{
+    (void)api;
+    if (g_mv.active && g_mv.plat != 0 && g_mv.plat->lcd_show_indexed != 0 &&
+        src != 0 && pal565 != 0) {
+        g_mv.plat->lcd_show_indexed(g_mv.plat->user, src, pal565, src_w, src_h);
+    }
+}
+
 static int32_t api_key_poll(mv_api_t *api)
 {
     (void)api;
@@ -363,6 +374,7 @@ static void fill_api(mv_api_t *api)
     api->debug_write    = api_debug_write;
     api->lcd_flush      = api_lcd_flush;
     api->lcd_framebuffer = api_lcd_framebuffer;
+    api->lcd_show_indexed = api_lcd_show_indexed;
 }
 
 /* ------------------------------------------------------------------ */

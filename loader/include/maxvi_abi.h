@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 #define MV_ABI_MAGIC    0x3141564Du /* "MV41", little-endian */
-#define MV_ABI_VERSION  0x00010002u /* major 1, minor 2 (added lcd_framebuffer) */
+#define MV_ABI_VERSION  0x00010003u /* major 1, minor 3 (added lcd_show_indexed) */
 
 #define MV_LCD_WIDTH    240
 #define MV_LCD_HEIGHT   320
@@ -120,13 +120,22 @@ struct mv_api {
      * top-left origin, 480 bytes per row); NULL if unavailable (v1.2).
      * Draw into it and call lcd_flush() to show the result. */
     uint16_t *(*lcd_framebuffer)(mv_api_t *api);                   /* 84  */
+
+    /* Present an 8-bit palette-indexed frame (src_w x src_h, row major)
+     * with a 256-entry RGB565 palette: the loader converts/scales/rotates
+     * it into the display and flushes (v1.3, optional).  For 320x200 this
+     * is the fast SRAM path used by Doom. */
+    void     (*lcd_show_indexed)(mv_api_t *api, const uint8_t *src,
+                                 const uint16_t *pal565,
+                                 int32_t src_w, int32_t src_h);   /* 88  */
 };
 
-/* sizeof(mv_api_t) == 88 on the 32-bit target. */
+/* sizeof(mv_api_t) == 92 on the 32-bit target. */
 #define MV_API_APP_EXIT_OFFSET 72u
 #define MV_API_LCD_FLUSH_OFFSET 80u
 #define MV_API_FRAMEBUFFER_OFFSET 84u
-#define MV_API_SIZE            88u
+#define MV_API_SHOW_INDEXED_OFFSET 88u
+#define MV_API_SIZE            92u
 
 /* Context passed in r0 to the ELF entry point. */
 struct mv_app_ctx {

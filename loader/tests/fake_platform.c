@@ -226,6 +226,21 @@ static uint16_t *fp_lcd_framebuffer(void *user)
     return g_emu.fb;
 }
 
+static void fp_lcd_show_indexed(void *user, const uint8_t *src,
+                                const uint16_t *pal565, int32_t w, int32_t h)
+{
+    int32_t x, y;
+
+    (void)user;
+    trace(EMU_OP_LCD_FLUSH, (uint32_t)w, (uint32_t)h, 0, 0, 0);
+    for (y = 0; y < h && y < g_emu.lcd_h; y++) {
+        for (x = 0; x < w && x < g_emu.lcd_w; x++) {
+            g_emu.fb[y * g_emu.lcd_w + x] = pal565[src[y * w + x]];
+        }
+    }
+    g_emu.reserved++;
+}
+
 static void fp_icache_invalidate(void *user)
 {
     (void)user;
@@ -248,7 +263,8 @@ static const mv_platform_t g_fake_platform = {
     fp_debug_write,
     fp_icache_invalidate,
     fp_lcd_flush,
-    fp_lcd_framebuffer
+    fp_lcd_framebuffer,
+    fp_lcd_show_indexed
 };
 
 /* --- test entry points called from Python through Unicorn ------------- */

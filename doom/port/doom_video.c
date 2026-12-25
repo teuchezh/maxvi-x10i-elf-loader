@@ -1,16 +1,12 @@
 /*
- * doom_video.c - native 320x240 Doom screen -> RGB565 -> ST7789V (rotated).
+ * doom_video.c - Doom 320x200 palette screen -> loader fast LCD path.
  *
- * The engine is told screenheight = 240 (doomdef.h supports up to 240 via the
- * fpdoom patch), so Doom itself renders a 320x240 palette-indexed frame.
- * We convert it sequentially to RGB565 in the loader framebuffer (same
- * 153600 bytes as the native 240x320 panel) and push it through the LCDIF
- * with ST7789V MADCTL rotation (the panel is 240x320 portrait, the image is
- * 320x240 landscape).  This avoids the slow per-pixel rotate/scale pass.
- *
- *   framebuffer: 0x003C0000, 320 pixels per row, 240 rows (153600 bytes)
- *   screens:     0x00010000, 4 pages of 320x240 palette indices
- *   zone:        0x00060000..0x001FFFFF
+ * The engine keeps its native 320x200 palette-indexed screens.  Each frame
+ * we build the 256-entry RGB565 palette and hand the frame to the loader's
+ * lcd_show_indexed() (ABI v1.3), which runs from SRAM: it rotates/scales
+ * 320x200 -> 240x320, converts via the palette and flushes the ST7789V.
+ * Doing that loop in the loader (on-chip SRAM) is much faster than running
+ * it from the PSRAM application window.
  *
  * License: MIT (doom/port).
  */
@@ -21,18 +17,7 @@
 #include "syscode.h"
 
 #define SRC_W 320
-#define SRC_H 240
-#define NPIX  (SRC_W * SRC_H)
-
-/* LCDIF serial interface registers (same as loader lcd_x10i.c). */
-#define LCDIF_SCMD0 (*(volatile uint16_t *)0xA0450F80u)
-#define LCDIF_SDAT0 (*(volatile uint16_t *)0xA0450F90u)
-
-/* ST7789V MADCTL rotation for a 320x240 image on the 240x320 panel:
- * 0x60 = MX|MV (90 degrees), 0xA0 = MY|MV (270 degrees). */
-#ifndef DOOM_MADCTL
-#define DOOM_MADCTL 0x60u
-#endif
+#define SRC_H 200
 
 /* Referenced by the fpdoom-patched i_video.c. */
 uint16_t *framebuf;
@@ -63,110 +48,41 @@ void app_pal_update(uint8_t *pal, void *dest, const uint8_t *gamma)
     }
 }
 
-static void lcd_cmd(uint8_t c)
-{
-    LCDIF_SCMD0 = (uint16_t)c;
-}
-
-static void lcd_dat(uint8_t d)
-{
-    LCDIF_SDAT0 = (uint16_t)d;
-}
-
-/* Window 0..319 x 0..239 in the rotated (MADCTL) coordinate system. */
-static void lcd_set_window(void)
-{
-    lcd_cmd(0x2Au);
-    lcd_dat(0x01u);
-    lcd_dat(0x3Fu);          /* 319 */
-    lcd_dat(0x00u);
-    lcd_dat(0x00u);
-    lcd_cmd(0x2Bu);
-    lcd_dat(0x00u);
-    lcd_dat(0x00u);
-    lcd_dat(0x00u);
-    lcd_dat(0xEFu);          /* 239 */
-    lcd_cmd(0x2Cu);
-}
-
-/* Restore the panel to its native 240x320 orientation (called on exit so
- * the loader menu is drawn correctly again). */
-void x10i_lcd_shutdown(void)
-{
-    lcd_cmd(0x36u);
-    lcd_dat(0x00u);
-}
-
-/* Push the 320x240 RGB565 framebuffer; same byte order as lcd_x10i.c. */
-static void x10i_flush_fb(void)
-{
-    const uint16_t *p = framebuf;
-    int i;
-
-    lcd_set_window();
-    for (i = 0; i < NPIX; i++) {
-        uint16_t c = p[i];
-
-        lcd_dat((uint8_t)(c >> 8));
-        lcd_dat((uint8_t)(c & 0xFFu));
-    }
-}
-
-/*
- * I_FinishUpdate -> app_scr_update: convert 320x240 palette indices to
- * RGB565.  Sequential reads and 32-bit writes to the framebuffer; the
- * palette table is only 512 bytes.
- */
 void app_scr_update(uint8_t *src, void *dest)
 {
-    static uint32_t conv_total, flush_total;
+    static uint32_t present_total;
     static unsigned frames;
-    uint32_t t0, t1;
-    uint32_t *d32 = (uint32_t *)dest;
-    int i;
+    uint32_t t0;
 
-    if (src == 0 || dest == 0) {
+    (void)dest;
+    if (src == 0) {
         return;
     }
 
     t0 = sys_timer_ms();
-    for (i = 0; i < NPIX / 2; i++) {
-        uint32_t lo = pal565[src[i * 2]];
-        uint32_t hi = pal565[src[i * 2 + 1]];
-
-        d32[i] = lo | (hi << 16);
+    if (x10i_api != 0 && x10i_api->lcd_show_indexed != 0) {
+        x10i_api->lcd_show_indexed(x10i_api, src, pal565, SRC_W, SRC_H);
     }
-    t1 = sys_timer_ms();
-    x10i_flush_fb();
-
     if (frames < 10u) {
-        conv_total += t1 - t0;
-        flush_total += sys_timer_ms() - t1;
+        present_total += sys_timer_ms() - t0;
         frames++;
         if (frames == 10u) {
             char line[96];
 
-            snprintf(line, sizeof(line), "doom: 10 frames conv=%u ms flush=%u ms\n",
-                     (unsigned)conv_total, (unsigned)flush_total);
+            snprintf(line, sizeof(line), "doom: 10 frames present=%u ms\n",
+                     (unsigned)present_total);
             x10i_log(line);
         }
     }
 }
 
-/* Called once from I_InitGraphics(): rotate the panel, clear to black. */
+/* Called once from I_InitGraphics(): clear the loader framebuffer. */
 void sys_start(void)
 {
-    char line[64];
-
-    lcd_cmd(0x36u);
-    lcd_dat((uint8_t)DOOM_MADCTL);
-    snprintf(line, sizeof(line), "doom: sys_start 320x240 madctl=0x%02x\n",
-             (unsigned)DOOM_MADCTL);
-    x10i_log(line);
+    x10i_log("doom: sys_start (fast 320x200 -> 240x320 in SRAM)\n");
     if (framebuf != 0) {
-        memset(framebuf, 0, (size_t)NPIX * 2u);
+        memset(framebuf, 0, (size_t)240 * 320 * 2);
     }
-    x10i_flush_fb();
 }
 
 /* The ST7789V framebuffer is pushed synchronously in app_scr_update(). */

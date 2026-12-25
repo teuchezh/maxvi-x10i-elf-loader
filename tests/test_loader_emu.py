@@ -52,7 +52,7 @@ def patch(data, off, fmt, value):
     return bytes(b)
 
 
-def app_results(e, app_bytes, name="app_results", count=25):
+def app_results(e, app_bytes, name="app_results", count=26):
     symbols = emu.ElfImage(app_bytes).symbols
     return emu.read_u32(e, symbols[name], count)
 
@@ -98,6 +98,7 @@ def test_run_hello_arm(images, e):
     assert r[23] == 1                  # lcd_framebuffer returns a pointer
     assert e.fb_pixel(st["fb"], 200, 200) == 0x1234   # direct pixel write
     assert r[24] == 1                  # 400-byte alloc after free/coalesce
+    assert r[25] == 1                  # lcd_show_indexed present (ABI v1.3)
     assert st["debug"] == "Hello X10i ELF!"
     assert st["trace_count"] > 20
     assert st["trace"][0]["op"] == emu.OP_ICACHE   # caches synced before the call
@@ -217,7 +218,7 @@ def test_raw_entry_return_value(images, e, name):
     rc = e.run(data)
     assert rc == 7
     r = app_results(e, data, "raw_entry_marker", 4)
-    assert r[0] == 0x3141564D and r[1] == 0x00010002 and r[2] == 0x600D0001 and r[3] == 0
+    assert r[0] == 0x3141564D and r[1] == 0x00010003 and r[2] == 0x600D0001 and r[3] == 0
     # only the icache sync happened: no API calls were made
     assert [t["op"] for t in e.emu_state()["trace"]] == [emu.OP_ICACHE]
 

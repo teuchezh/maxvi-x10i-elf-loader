@@ -179,7 +179,6 @@ int _getpid(void)
 
 void _exit(int code)
 {
-    x10i_lcd_shutdown();                /* back to native 240x320 for loader */
     if (x10i_api != 0 && x10i_api->app_exit != 0) {
         x10i_api->app_exit(x10i_api, (int32_t)code);
     }
