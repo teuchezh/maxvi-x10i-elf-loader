@@ -1,5 +1,7 @@
 # MAXVI X10i ELF Loader
 
+Репозиторий: https://github.com/teuchezh/maxvi-x10i-elf-loader
+
 Исследовательский проект: возможность запускать собственные нативные
 ARM-приложения (ELF32, ARMv5) на кнопочном телефоне **MAXVI X10i** (MediaTek
 MT6261D, ARM7EJ-S, 4 МиБ флеш, 4 МиБ PSRAM) с сохранением штатной прошивки,

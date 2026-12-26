@@ -1,7 +1,7 @@
 # Doom для MAXVI X10i
 
 Порт **Doom** (linuxdoom-1.10 + патч fpdoom `EMBEDDED`) как обычного
-ELF-приложения под загрузчик `loader_shell` (ABI v1.2). Собирается в
+ELF-приложения под загрузчик `loader_shell` (ABI v1.3). Собирается в
 `build/phone/doom.elf`, запускается с microSD из меню лаунчера, читает
 `doom1.wad` через файловый API загрузчика, рисует в прямой RGB565-фреймбуфер
 и возвращает управление лаунчеру через `app_exit`.
@@ -12,6 +12,7 @@ ELF-приложения под загрузчик `loader_shell` (ABI v1.2). С
 |---|---|
 | `doom/doom_src/` — id-Software/DOOM `linuxdoom-1.10` | GPL-2.0 (`doom/LICENSE`) |
 | Патч `fpdoom/doom.patch` (ilyakurdyukov/fpdoom, уже применён к `doom_src`) | Unlicense (public domain) |
+| `doom/port/doomasm.S` (оптимизированные asm-процедуры fpdoom: FixedMul/Div, R_DrawColumn/Span/Fuzz) | Unlicense (public domain) |
 | `doom/port/` — платформенный слой X10i | MIT |
 | `tools/build_doom.py`, `tests/test_doom_elf.py`, эта документация | MIT |
 | Итоговый `build/phone/doom.elf` | **GPL-2.0** (содержит движок Doom) |
